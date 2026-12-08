@@ -1,0 +1,6 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+pymongo>=4.6
+# yt-dlp is NOT a Python dependency: the server calls the `yt-dlp` program
+# (brew install yt-dlp, or pip install yt-dlp) for "download from a link".
+# Point VIDEO_UPLOAD_YTDLP at it when it is not on PATH.

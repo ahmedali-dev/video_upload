@@ -1,0 +1,2 @@
+# Only needed for sending videos on WhatsApp. Neonize requires Python 3.10 or newer.
+neonize>=0.12

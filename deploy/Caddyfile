@@ -1,0 +1,26 @@
+# WappFlow / local video upload API behind Caddy, with automatic TLS.
+#
+# Replace example.com with your own domain, then run from the project root:
+#     caddy run --config deploy/Caddyfile
+# (or `caddy adapt` to check the config first). Caddy fetches a certificate
+# for the domain automatically; the app itself only ever listens on
+# 127.0.0.1:8000, so nothing reaches it except through this proxy.
+#
+# Start the app itself with a key of at least 32 characters, for example:
+#     VIDEO_UPLOAD_API_KEY=<32+ chars> VIDEO_UPLOAD_HOST=127.0.0.1 \
+#         uvicorn app.main:app --host 127.0.0.1 --port 8000
+example.com {
+    # Large uploads: the app enforces its own VIDEO_UPLOAD_MAX_UPLOAD_GB
+    # limit, so do not let the proxy cap the body first. (Chunks are 16 MB
+    # by default, but the server accepts any size, so allow plenty.)
+    request_body {
+        max_size 10GB
+    }
+
+    # Stream uploads straight to the app instead of buffering them first:
+    # flush_interval -1 disables response buffering, and Caddy streams
+    # request bodies to the upstream as they arrive.
+    reverse_proxy 127.0.0.1:8000 {
+        flush_interval -1
+    }
+}
