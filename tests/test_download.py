@@ -1,4 +1,4 @@
-"""The server-to-server download/stream routes: GET|HEAD /videos/{id}/download and GET /videos/{id}."""
+"""The server-to-server download/stream routes: GET|HEAD /api/v1/videos/{id}/download and GET /api/v1/videos/{id}."""
 import asyncio
 import hashlib
 import json
@@ -40,11 +40,11 @@ def client(settings):
 
 def finish(client, data, name="clip.mp4"):
     """Upload and complete a video through the real API; returns (upload_id, stored_as, token headers)."""
-    info = client.post("/uploads", headers=MASTER, json={
+    info = client.post("/api/v1/uploads", headers=MASTER, json={
         "filename": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()
     uid, tok = info["upload_id"], {"X-Upload-Token": info["upload_token"]}
-    assert client.patch(f"/uploads/{uid}", headers={**tok, "Upload-Offset": "0"}, content=data).status_code == 200
-    done = client.post(f"/uploads/{uid}/complete", headers=tok)
+    assert client.patch(f"/api/v1/uploads/{uid}", headers={**tok, "Upload-Offset": "0"}, content=data).status_code == 200
+    done = client.post(f"/api/v1/uploads/{uid}/complete", headers=tok)
     assert done.status_code == 200
     return uid, done.json()["stored_as"], tok
 
@@ -57,7 +57,7 @@ def video(client):
 
 
 def download(client, uid, headers=None, **kw):
-    return client.get(f"/videos/{uid}/download", headers={**MASTER, **(headers or {})}, **kw)
+    return client.get(f"/api/v1/videos/{uid}/download", headers={**MASTER, **(headers or {})}, **kw)
 
 
 def tamper(settings, uid, **changes):
@@ -112,17 +112,17 @@ def test_content_disposition_never_allows_header_injection(nasty):
 
 
 def test_metadata_route(client, video):
-    r = client.get(f"/videos/{video['id']}", headers=MASTER)
+    r = client.get(f"/api/v1/videos/{video['id']}", headers=MASTER)
     assert r.status_code == 200
     body = r.json()
     assert body["size"] == SIZE and body["content_type"] == "video/mp4" and body["filename"] == "clip.mp4"
     assert body["sha256"] == hashlib.sha256(video["data"]).hexdigest()
     assert "stored_as" not in body and str(client.app.state.settings.data_dir) not in json.dumps(body)
-    assert client.get("/videos/" + "a" * 32, headers=MASTER).status_code == 404
+    assert client.get("/api/v1/videos/" + "a" * 32, headers=MASTER).status_code == 404
 
 
 def test_head_returns_headers_and_no_body(client, video):
-    r = client.head(f"/videos/{video['id']}/download", headers=MASTER)
+    r = client.head(f"/api/v1/videos/{video['id']}/download", headers=MASTER)
     assert r.status_code == 200 and r.content == b""
     assert r.headers["content-length"] == str(SIZE) and r.headers["content-type"] == "video/mp4"
 
@@ -177,21 +177,21 @@ def test_parse_range_unit():
 
 def test_download_requires_the_master_key(client, video):
     uid = video["id"]
-    assert client.get(f"/videos/{uid}/download").status_code == 401
-    assert client.get(f"/videos/{uid}/download", headers={"X-API-Key": "wrong"}).status_code == 401
-    assert client.head(f"/videos/{uid}/download").status_code == 401
-    assert client.get(f"/videos/{uid}", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert client.get(f"/api/v1/videos/{uid}/download").status_code == 401
+    assert client.get(f"/api/v1/videos/{uid}/download", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert client.head(f"/api/v1/videos/{uid}/download").status_code == 401
+    assert client.get(f"/api/v1/videos/{uid}", headers={"X-API-Key": "wrong"}).status_code == 401
 
 
 def test_the_uploaders_own_token_cannot_download(client, video):
     """Upload tokens are for sending bytes, never for reading a video back."""
     uid = video["id"]
-    assert client.get(f"/videos/{uid}/download", headers=video["token"]).status_code == 401
-    assert client.get(f"/videos/{uid}", headers=video["token"]).status_code == 401
+    assert client.get(f"/api/v1/videos/{uid}/download", headers=video["token"]).status_code == 401
+    assert client.get(f"/api/v1/videos/{uid}", headers=video["token"]).status_code == 401
 
 
 def test_error_responses_do_not_leak_paths(client, video):
-    r = client.get(f"/videos/{video['id']}/download", headers={"X-API-Key": "wrong"})
+    r = client.get(f"/api/v1/videos/{video['id']}/download", headers={"X-API-Key": "wrong"})
     assert str(client.app.state.settings.data_dir) not in r.text and video["stored_as"] not in r.text
 
 
@@ -202,7 +202,7 @@ def test_whatsapp_link_lives_long_enough_to_cover_conversion(client, settings, v
     s = replace(settings, public_url="http://waha-sees:8000")   # Settings is frozen
     uid = video["id"]
     link = main._whatsapp_link(s, uid)
-    assert link.startswith(f"http://waha-sees:8000/videos/{uid}/download?exp=")
+    assert link.startswith(f"http://waha-sees:8000/api/v1/videos/{uid}/download?exp=")
     exp = int(parse_qs(urlparse(link).query)["exp"][0])
     assert 890 <= exp - int(time.time()) <= 900
     ttl = s.whatsapp_convert_timeout_seconds + 300
@@ -223,25 +223,25 @@ def test_whatsapp_link_lives_long_enough_to_cover_conversion(client, settings, v
     "..%2F..%2Fetc%2Fpasswd", "%2e%2e%2f%2e%2e%2fetc%2fpasswd", "clip-12345678.mp4", "..",
 ])
 def test_invalid_or_unknown_references_are_404(client, video, ref):
-    assert client.get(f"/videos/{ref}/download", headers=MASTER).status_code == 404
-    assert client.get(f"/videos/{ref}", headers=MASTER).status_code == 404
+    assert client.get(f"/api/v1/videos/{ref}/download", headers=MASTER).status_code == 404
+    assert client.get(f"/api/v1/videos/{ref}", headers=MASTER).status_code == 404
 
 
 def test_an_unfinished_upload_cannot_be_downloaded(client):
     data = fake_mp4(100_000)
-    info = client.post("/uploads", headers=MASTER, json={
+    info = client.post("/api/v1/uploads", headers=MASTER, json={
         "filename": "a.mp4", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()
     tok = {"X-Upload-Token": info["upload_token"]}
-    client.patch(f"/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data[:50_000])
+    client.patch(f"/api/v1/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data[:50_000])
     assert download(client, info["upload_id"]).status_code == 404
 
 
 def test_a_failed_upload_leaves_no_registry_entry(client, settings):
     data = fake_mp4(80_000)
-    info = client.post("/uploads", headers=MASTER, json={"filename": "a.mp4", "size": len(data), "sha256": "f" * 64}).json()
+    info = client.post("/api/v1/uploads", headers=MASTER, json={"filename": "a.mp4", "size": len(data), "sha256": "f" * 64}).json()
     tok = {"X-Upload-Token": info["upload_token"]}
-    client.patch(f"/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data)
-    assert client.post(f"/uploads/{info['upload_id']}/complete", headers=tok).status_code == 422
+    client.patch(f"/api/v1/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data)
+    assert client.post(f"/api/v1/uploads/{info['upload_id']}/complete", headers=tok).status_code == 422
     assert list(settings.registry_dir.iterdir()) == []
     assert download(client, info["upload_id"]).status_code == 404
 
@@ -253,11 +253,11 @@ def test_a_failed_move_removes_the_registry_entry(settings, monkeypatch):
     monkeypatch.setattr(storage, "move_into_place", boom)
     with TestClient(create_app(settings), raise_server_exceptions=False) as c:
         data = fake_mp4(80_000)
-        info = c.post("/uploads", headers=MASTER, json={
+        info = c.post("/api/v1/uploads", headers=MASTER, json={
             "filename": "a.mp4", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()
         tok = {"X-Upload-Token": info["upload_token"]}
-        c.patch(f"/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data)
-        assert c.post(f"/uploads/{info['upload_id']}/complete", headers=tok).status_code == 500
+        c.patch(f"/api/v1/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data)
+        assert c.post(f"/api/v1/uploads/{info['upload_id']}/complete", headers=tok).status_code == 500
         assert list(settings.registry_dir.iterdir()) == []
 
 
@@ -265,7 +265,7 @@ def test_a_removed_file_is_410(client, settings, video):
     (settings.final_dir / video["stored_as"]).unlink()
     r = download(client, video["id"])
     assert r.status_code == 410 and "no longer" in r.json()["detail"]
-    assert client.get(f"/videos/{video['id']}", headers=MASTER).status_code == 410
+    assert client.get(f"/api/v1/videos/{video['id']}", headers=MASTER).status_code == 410
 
 
 def test_a_file_that_changed_size_is_410_not_served(client, settings, video):
@@ -309,7 +309,7 @@ def test_files_not_uploaded_through_the_service_cannot_be_reached(client, settin
     manual = settings.final_dir / "manual-deadbeef.mp4"
     manual.write_bytes(fake_mp4(10_000))
     for ref in ("manual-deadbeef.mp4", "manual-deadbeef", "deadbeef" * 4, hashlib.md5(b"manual").hexdigest()):
-        assert client.get(f"/videos/{ref}/download", headers=MASTER).status_code == 404
+        assert client.get(f"/api/v1/videos/{ref}/download", headers=MASTER).status_code == 404
     # ... and the operator is told about it at startup
     with caplog.at_level(logging.WARNING, logger="video_upload"):
         with TestClient(create_app(settings)):
@@ -376,7 +376,7 @@ def test_a_stream_failure_cuts_the_download_short_and_closes_the_file(settings, 
     with caplog.at_level(logging.ERROR, logger="video_upload"):
         with TestClient(create_app(settings), raise_server_exceptions=False) as c:
             try:
-                r = c.get(f"/videos/{video['id']}/download", headers=MASTER)
+                r = c.get(f"/api/v1/videos/{video['id']}/download", headers=MASTER)
                 received = len(r.content)
             except Exception:  # some clients raise on a connection cut mid-body
                 received = 0

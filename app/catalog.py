@@ -14,7 +14,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from .config import Settings
+from .config import API_PREFIX, Settings
 
 log = logging.getLogger("video_upload.catalog")
 
@@ -219,7 +219,7 @@ def public(doc: dict) -> dict:
             out[key] = (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
     uid = out.get("upload_id")
     if out.get("status") == "complete":
-        out["download_url"] = f"/videos/{uid}/download"
+        out["download_url"] = f"{API_PREFIX}/videos/{uid}/download"
     if out.get("thumbnail_status") == "ready":
-        out["thumbnail_url"] = f"/videos/{uid}/thumbnail"
+        out["thumbnail_url"] = f"{API_PREFIX}/videos/{uid}/thumbnail"
     return out

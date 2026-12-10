@@ -38,11 +38,11 @@ def make_big_clip(path):
 
 
 def upload_real(client, data, name="clip.mov"):
-    info = client.post("/uploads", headers=MASTER,
+    info = client.post("/api/v1/uploads", headers=MASTER,
                        json={"filename": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()
     tok = {"X-Upload-Token": info["upload_token"]}
-    client.patch(f"/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data)
-    assert client.post(f"/uploads/{info['upload_id']}/complete", headers=tok).status_code == 200
+    client.patch(f"/api/v1/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data)
+    assert client.post(f"/api/v1/uploads/{info['upload_id']}/complete", headers=tok).status_code == 200
     return info["upload_id"]
 
 

@@ -1,4 +1,4 @@
-"""MongoDB catalogue, GET /uploads, thumbnails (real ffmpeg) and the management routes.
+"""MongoDB catalogue, GET /api/v1/uploads, thumbnails (real ffmpeg) and the management routes.
 
 MongoDB is replaced by mongomock, which implements the pymongo calls the catalogue uses.
 """
@@ -54,16 +54,16 @@ def upload(client, data, name="clip.mp4", finish=True, sha=True):
     body = {"filename": name, "size": len(data)}
     if sha:
         body["sha256"] = hashlib.sha256(data).hexdigest()
-    info = client.post("/uploads", headers=MASTER, json=body).json()
+    info = client.post("/api/v1/uploads", headers=MASTER, json=body).json()
     uid, tok = info["upload_id"], {"X-Upload-Token": info["upload_token"]}
-    assert client.patch(f"/uploads/{uid}", headers={**tok, "Upload-Offset": "0"}, content=data).status_code == 200
+    assert client.patch(f"/api/v1/uploads/{uid}", headers={**tok, "Upload-Offset": "0"}, content=data).status_code == 200
     if finish:
-        assert client.post(f"/uploads/{uid}/complete", headers=tok).status_code == 200
+        assert client.post(f"/api/v1/uploads/{uid}/complete", headers=tok).status_code == 200
     return uid, tok
 
 
 def doc(client, uid):
-    items = client.get("/uploads", headers=MASTER, params={"limit": 200}).json()["items"]
+    items = client.get("/api/v1/uploads", headers=MASTER, params={"limit": 200}).json()["items"]
     return next((i for i in items if i["upload_id"] == uid), None)
 
 
@@ -82,12 +82,12 @@ def wait_thumb(client, uid, want="ready", timeout=20):
 
 def test_in_progress_upload_is_listed_with_live_progress(client):
     data = fake_mp4(1_000_000)
-    info = client.post("/uploads", headers=MASTER, json={"filename": "wip.mp4", "size": len(data)}).json()
+    info = client.post("/api/v1/uploads", headers=MASTER, json={"filename": "wip.mp4", "size": len(data)}).json()
     uid, tok = info["upload_id"], {"X-Upload-Token": info["upload_token"]}
     d = doc(client, uid)
     assert d["status"] == "uploading" and d["filename"] == "wip.mp4" and d["progress"] == 0
     half = len(data) // 2
-    client.patch(f"/uploads/{uid}", headers={**tok, "Upload-Offset": "0"}, content=data[:half])
+    client.patch(f"/api/v1/uploads/{uid}", headers={**tok, "Upload-Offset": "0"}, content=data[:half])
     d = doc(client, uid)
     assert d["offset"] == half and abs(d["progress"] - 0.5) < 0.01   # read from disk, not stale database state
 
@@ -100,7 +100,7 @@ def test_completed_upload_gets_metadata_and_thumbnail(client, real_mp4):
     assert d["width"] == 640 and d["height"] == 360 and d["video_codec"]
     assert 2.5 < d["duration_seconds"] < 3.5
     assert d["title"] == "clip.mp4" and d["completed_at"] and d["created_at"]
-    assert d["download_url"] == f"/videos/{uid}/download" and d["thumbnail_url"] == f"/videos/{uid}/thumbnail"
+    assert d["download_url"] == f"/api/v1/videos/{uid}/download" and d["thumbnail_url"] == f"/api/v1/videos/{uid}/thumbnail"
     r = client.get(d["thumbnail_url"], headers=MASTER)
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content[:2] == b"\xff\xd8"
     assert "no-store" not in r.headers["cache-control"] and r.headers["x-content-type-options"] == "nosniff"
@@ -111,10 +111,10 @@ def test_filters_search_sort_and_paging(client):
     ids = {}
     for name, size in (("alpha.mp4", 300_000), ("beta.mp4", 100_000), ("gamma.mov", 200_000)):
         ids[name] = upload(client, fake_mp4(size), name)[0]
-    wip = client.post("/uploads", headers=MASTER, json={"filename": "wip.mp4", "size": 5}).json()["upload_id"]
+    wip = client.post("/api/v1/uploads", headers=MASTER, json={"filename": "wip.mp4", "size": 5}).json()["upload_id"]
 
     def ask(**params):
-        return client.get("/uploads", headers=MASTER, params=params).json()
+        return client.get("/api/v1/uploads", headers=MASTER, params=params).json()
 
     assert ask()["total"] == 4
     assert {i["upload_id"] for i in ask(status="uploading")["items"]} == {wip}
@@ -133,14 +133,14 @@ def test_filters_search_sort_and_paging(client):
 
 @pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 201}, {"skip": -1}, {"status": "nope"}, {"sort": "token_hash"}, {"order": "up"}])
 def test_bad_query_is_rejected(client, params):
-    assert client.get("/uploads", headers=MASTER, params=params).status_code == 422
+    assert client.get("/api/v1/uploads", headers=MASTER, params=params).status_code == 422
 
 
 def test_listing_needs_the_master_key(client):
     _, tok = upload(client, fake_mp4())
-    assert client.get("/uploads").status_code == 401
-    assert client.get("/uploads", headers=tok).status_code == 401           # an upload token cannot list everything
-    assert client.get("/uploads", headers={"X-API-Key": "wrong"}).status_code == 401
+    assert client.get("/api/v1/uploads").status_code == 401
+    assert client.get("/api/v1/uploads", headers=tok).status_code == 401           # an upload token cannot list everything
+    assert client.get("/api/v1/uploads", headers={"X-API-Key": "wrong"}).status_code == 401
 
 
 # --------------------------------------------------------------------------- lifecycle states
@@ -148,14 +148,14 @@ def test_listing_needs_the_master_key(client):
 
 def test_abort_reject_and_expire_are_recorded(client, settings, catalog):
     uid, tok = upload(client, fake_mp4(), finish=False)
-    assert client.delete(f"/uploads/{uid}", headers=tok).status_code == 204
+    assert client.delete(f"/api/v1/uploads/{uid}", headers=tok).status_code == 204
     assert doc(client, uid)["status"] == "aborted"
 
     data = fake_mp4()
-    info = client.post("/uploads", headers=MASTER, json={"filename": "x.mp4", "size": len(data), "sha256": "0" * 64}).json()
+    info = client.post("/api/v1/uploads", headers=MASTER, json={"filename": "x.mp4", "size": len(data), "sha256": "0" * 64}).json()
     t2 = {"X-Upload-Token": info["upload_token"]}
-    client.patch(f"/uploads/{info['upload_id']}", headers={**t2, "Upload-Offset": "0"}, content=data)
-    assert client.post(f"/uploads/{info['upload_id']}/complete", headers=t2).status_code == 422
+    client.patch(f"/api/v1/uploads/{info['upload_id']}", headers={**t2, "Upload-Offset": "0"}, content=data)
+    assert client.post(f"/api/v1/uploads/{info['upload_id']}/complete", headers=t2).status_code == 422
     d = doc(client, info["upload_id"])
     assert d["status"] == "rejected" and "mismatch" in d["error"]
 
@@ -170,25 +170,25 @@ def test_delete_removes_file_thumbnail_and_marks_deleted(client, settings, real_
     d = wait_thumb(client, uid)
     video = settings.final_dir / d["stored_as"]
     assert video.exists()
-    assert client.delete(f"/videos/{uid}", headers=MASTER).status_code == 204
+    assert client.delete(f"/api/v1/videos/{uid}", headers=MASTER).status_code == 204
     assert not video.exists() and not (settings.thumbnails_dir / f"{uid}.jpg").exists()
     assert not storage.registry_path(settings, uid).exists()
     assert doc(client, uid) is None                                        # hidden from the default listing
-    shown = client.get("/uploads", headers=MASTER, params={"status": "deleted"}).json()["items"]
+    shown = client.get("/api/v1/uploads", headers=MASTER, params={"status": "deleted"}).json()["items"]
     assert [i["upload_id"] for i in shown] == [uid] and shown[0]["deleted_at"]
-    assert client.get("/uploads", headers=MASTER, params={"include_deleted": "true"}).json()["total"] == 1
-    assert client.get(f"/videos/{uid}/download", headers=MASTER).status_code == 404
-    assert client.get(f"/videos/{uid}/thumbnail", headers=MASTER).status_code == 404
-    assert client.delete(f"/videos/{uid}", headers=MASTER).status_code == 404       # already gone
+    assert client.get("/api/v1/uploads", headers=MASTER, params={"include_deleted": "true"}).json()["total"] == 1
+    assert client.get(f"/api/v1/videos/{uid}/download", headers=MASTER).status_code == 404
+    assert client.get(f"/api/v1/videos/{uid}/thumbnail", headers=MASTER).status_code == 404
+    assert client.delete(f"/api/v1/videos/{uid}", headers=MASTER).status_code == 404       # already gone
 
 
 def test_delete_needs_master_key_and_rejects_bad_ids(client):
     uid, tok = upload(client, fake_mp4())
-    assert client.delete(f"/videos/{uid}").status_code == 401
-    assert client.delete(f"/videos/{uid}", headers=tok).status_code == 401
+    assert client.delete(f"/api/v1/videos/{uid}").status_code == 401
+    assert client.delete(f"/api/v1/videos/{uid}", headers=tok).status_code == 401
     for bad in ("..%2F..%2Fetc", "nope", "0" * 32):
-        assert client.delete(f"/videos/{bad}", headers=MASTER).status_code == 404
-        assert client.get(f"/videos/{bad}/thumbnail", headers=MASTER).status_code == 404
+        assert client.delete(f"/api/v1/videos/{bad}", headers=MASTER).status_code == 404
+        assert client.get(f"/api/v1/videos/{bad}/thumbnail", headers=MASTER).status_code == 404
 
 
 def test_delete_refuses_a_tampered_registry_entry(client, settings):
@@ -198,7 +198,7 @@ def test_delete_refuses_a_tampered_registry_entry(client, settings):
     victim.write_text("keep")
     path = storage.registry_path(settings, uid)
     path.write_text(path.read_text().replace(storage.load_registry_entry(settings, uid).stored_as, "../precious.txt"))
-    assert client.delete(f"/videos/{uid}", headers=MASTER).status_code == 404
+    assert client.delete(f"/api/v1/videos/{uid}", headers=MASTER).status_code == 404
     assert victim.read_text() == "keep"
 
 
@@ -208,18 +208,18 @@ def test_delete_refuses_other_unsafe_stored_names(client, settings, bad):
     path = storage.registry_path(settings, uid)
     entry = storage.load_registry_entry(settings, uid)
     path.write_text(path.read_text().replace(entry.stored_as, bad))
-    assert client.delete(f"/videos/{uid}", headers=MASTER).status_code == 404
+    assert client.delete(f"/api/v1/videos/{uid}", headers=MASTER).status_code == 404
     assert (settings.final_dir / entry.stored_as).exists()
 
 
 def test_rename_title(client):
     uid, _ = upload(client, fake_mp4())
-    r = client.patch(f"/videos/{uid}", headers=MASTER, json={"title": "  Villa tour  "})
+    r = client.patch(f"/api/v1/videos/{uid}", headers=MASTER, json={"title": "  Villa tour  "})
     assert r.status_code == 200 and r.json()["title"] == "Villa tour" and r.json()["filename"] == "clip.mp4"
     assert doc(client, uid)["title"] == "Villa tour"
-    assert client.patch(f"/videos/{uid}", headers=MASTER, json={"title": ""}).status_code == 422
-    assert client.patch(f"/videos/{'0' * 32}", headers=MASTER, json={"title": "x"}).status_code == 404
-    assert client.patch(f"/videos/{uid}", json={"title": "x"}).status_code == 401
+    assert client.patch(f"/api/v1/videos/{uid}", headers=MASTER, json={"title": ""}).status_code == 422
+    assert client.patch(f"/api/v1/videos/{'0' * 32}", headers=MASTER, json={"title": "x"}).status_code == 404
+    assert client.patch(f"/api/v1/videos/{uid}", json={"title": "x"}).status_code == 401
 
 
 # --------------------------------------------------------------------------- search (v30)
@@ -245,7 +245,7 @@ def test_search_matches_words_in_any_order_and_ignores_separators(client):
     upload(client, fake_mp4(), "dog_video.mp4")
 
     def names(**params):
-        r = client.get("/uploads", headers=MASTER, params=params).json()
+        r = client.get("/api/v1/uploads", headers=MASTER, params=params).json()
         return {i["filename"] for i in r["items"]}, r["total"]
 
     assert names(q="big cats") == ({"big_cats.mp4", "cats-big-adventure.mp4"}, 2)
@@ -254,17 +254,17 @@ def test_search_matches_words_in_any_order_and_ignores_separators(client):
     assert names(q="BIG CATS") == ({"big_cats.mp4", "cats-big-adventure.mp4"}, 2)   # case-insensitive
     assert names(q="big dog") == (set(), 0)                                         # every word must appear
     assert names(q="cats") == ({"big_cats.mp4", "cats-big-adventure.mp4"}, 2)
-    r = client.get("/uploads", headers=MASTER, params={"q": "big cats"}).json()
+    r = client.get("/api/v1/uploads", headers=MASTER, params={"q": "big cats"}).json()
     assert "search_text" not in r["items"][0] and "search_title" not in r["items"][0]  # internal fields stay internal
 
 
 def test_search_is_arabic_aware(client):
     upload(client, fake_mp4(), "أرض_للبيع.mp4")
     uid, _ = upload(client, fake_mp4(), "clip.mp4")
-    client.patch(f"/videos/{uid}", headers=MASTER, json={"title": "فيلا الرياض ٢٠٢٤"})
+    client.patch(f"/api/v1/videos/{uid}", headers=MASTER, json={"title": "فيلا الرياض ٢٠٢٤"})
 
     def names(q):
-        return {i["filename"] for i in client.get("/uploads", headers=MASTER, params={"q": q}).json()["items"]}
+        return {i["filename"] for i in client.get("/api/v1/uploads", headers=MASTER, params={"q": q}).json()["items"]}
 
     assert names("ارض للبيع") == {"أرض_للبيع.mp4"}                       # أ matches ا
     assert names("أرض للبيع") == {"أرض_للبيع.mp4"}
@@ -276,18 +276,18 @@ def test_search_is_arabic_aware(client):
 def test_search_ranks_best_matches_first(client):
     # Uploaded oldest first, so ranking — not recency — decides the order.
     low_a, _ = upload(client, fake_mp4(), "villa_a.mp4")
-    client.patch(f"/videos/{low_a}", headers=MASTER, json={"title": "Tour a"})
+    client.patch(f"/api/v1/videos/{low_a}", headers=MASTER, json={"title": "Tour a"})
     time.sleep(0.02)
     low_b, _ = upload(client, fake_mp4(), "villa_b.mp4")
-    client.patch(f"/videos/{low_b}", headers=MASTER, json={"title": "Tour b"})
+    client.patch(f"/api/v1/videos/{low_b}", headers=MASTER, json={"title": "Tour b"})
     mid, _ = upload(client, fake_mp4(), "clip.mp4")
-    client.patch(f"/videos/{mid}", headers=MASTER, json={"title": "Tour of the villa"})
+    client.patch(f"/api/v1/videos/{mid}", headers=MASTER, json={"title": "Tour of the villa"})
     fn, _ = upload(client, fake_mp4(), "villa_tour_night.mp4")
-    client.patch(f"/videos/{fn}", headers=MASTER, json={"title": "Night clip"})
+    client.patch(f"/api/v1/videos/{fn}", headers=MASTER, json={"title": "Night clip"})
     top, _ = upload(client, fake_mp4(), "clip2.mp4")
-    client.patch(f"/videos/{top}", headers=MASTER, json={"title": "Villa tour Riyadh"})
+    client.patch(f"/api/v1/videos/{top}", headers=MASTER, json={"title": "Villa tour Riyadh"})
 
-    r = client.get("/uploads", headers=MASTER, params={"q": "villa tour"}).json()
+    r = client.get("/api/v1/uploads", headers=MASTER, params={"q": "villa tour"}).json()
     assert r["total"] == 5
     # Phrase in the title > phrase in the file name > words in the title >
     # words split across name and title; within a rank, newest first.
@@ -298,13 +298,13 @@ def test_search_pages_in_rank_order(client):
     ids = []
     for name in ("villa_one.mp4", "villa_two.mp4", "villa_three.mp4"):
         uid, _ = upload(client, fake_mp4(), name)
-        client.patch(f"/videos/{uid}", headers=MASTER, json={"title": "Tour"})
+        client.patch(f"/api/v1/videos/{uid}", headers=MASTER, json={"title": "Tour"})
         ids.append(uid)
         time.sleep(0.02)
     # All three match "villa tour" at the lowest rank (villa in the file name,
     # tour in the title), so the pages follow recency: newest first.
-    page1 = client.get("/uploads", headers=MASTER, params={"q": "villa tour", "limit": 2}).json()
-    page2 = client.get("/uploads", headers=MASTER, params={"q": "villa tour", "limit": 2, "skip": 2}).json()
+    page1 = client.get("/api/v1/uploads", headers=MASTER, params={"q": "villa tour", "limit": 2}).json()
+    page2 = client.get("/api/v1/uploads", headers=MASTER, params={"q": "villa tour", "limit": 2, "skip": 2}).json()
     assert page1["total"] == 3 and [i["upload_id"] for i in page1["items"]] == ids[::-1][:2]
     assert [i["upload_id"] for i in page2["items"]] == ids[::-1][2:]
 
@@ -321,10 +321,10 @@ def test_rename_refreshes_search_fields(catalog):
 
 def test_search_after_rename_uses_the_new_title(client):
     uid, _ = upload(client, fake_mp4(), "desert_tour.mp4")
-    assert client.patch(f"/videos/{uid}", headers=MASTER, json={"title": "Beach house 2024"}).status_code == 200
-    found = client.get("/uploads", headers=MASTER, params={"q": "beach house"}).json()
+    assert client.patch(f"/api/v1/videos/{uid}", headers=MASTER, json={"title": "Beach house 2024"}).status_code == 200
+    found = client.get("/api/v1/uploads", headers=MASTER, params={"q": "beach house"}).json()
     assert [i["upload_id"] for i in found["items"]] == [uid]       # phrase in the new title: rank 0
-    still = client.get("/uploads", headers=MASTER, params={"q": "desert tour"}).json()
+    still = client.get("/api/v1/uploads", headers=MASTER, params={"q": "desert tour"}).json()
     assert [i["upload_id"] for i in still["items"]] == [uid]       # the file name still matches
 
 
@@ -347,8 +347,8 @@ def test_reconcile_backfills_search_fields(settings, catalog):
 def test_blank_search_behaves_like_no_search(client):
     upload(client, fake_mp4(), "alpha.mp4")
     upload(client, fake_mp4(), "beta.mp4")
-    assert client.get("/uploads", headers=MASTER, params={"q": "   "}).json()["total"] == 2
-    assert client.get("/uploads", headers=MASTER, params={"q": ""}).json()["total"] == 2
+    assert client.get("/api/v1/uploads", headers=MASTER, params={"q": "   "}).json()["total"] == 2
+    assert client.get("/api/v1/uploads", headers=MASTER, params={"q": ""}).json()["total"] == 2
 
 
 # --------------------------------------------------------------------------- thumbnails
@@ -359,20 +359,20 @@ def test_regenerate_thumbnail_at_a_moment(client, real_mp4, settings):
     wait_thumb(client, uid)
     path = settings.thumbnails_dir / f"{uid}.jpg"
     first = path.read_bytes()
-    r = client.post(f"/videos/{uid}/thumbnail", headers=MASTER, params={"at": 2.5})
+    r = client.post(f"/api/v1/videos/{uid}/thumbnail", headers=MASTER, params={"at": 2.5})
     assert r.status_code == 200 and r.json()["thumbnail_status"] == "ready"
     assert path.read_bytes() != first                                      # testsrc changes every frame
-    assert client.post(f"/videos/{uid}/thumbnail", headers=MASTER, params={"at": 999}).json()["thumbnail_status"] == "ready"  # past the end: first frame
-    assert client.post(f"/videos/{uid}/thumbnail", headers=MASTER, params={"at": -1}).status_code == 422
-    assert client.post(f"/videos/{'0' * 32}/thumbnail", headers=MASTER).status_code == 404
-    assert client.post(f"/videos/{uid}/thumbnail").status_code == 401
+    assert client.post(f"/api/v1/videos/{uid}/thumbnail", headers=MASTER, params={"at": 999}).json()["thumbnail_status"] == "ready"  # past the end: first frame
+    assert client.post(f"/api/v1/videos/{uid}/thumbnail", headers=MASTER, params={"at": -1}).status_code == 422
+    assert client.post(f"/api/v1/videos/{'0' * 32}/thumbnail", headers=MASTER).status_code == 404
+    assert client.post(f"/api/v1/videos/{uid}/thumbnail").status_code == 401
 
 
 def test_unreadable_video_does_not_break_the_upload(client):
     uid, _ = upload(client, fake_mp4())                                    # right header, garbage inside
     d = wait_thumb(client, uid, "failed")
     assert d["status"] == "complete" and "thumbnail_url" not in d
-    assert client.get(f"/videos/{uid}/download", headers=MASTER).status_code == 200
+    assert client.get(f"/api/v1/videos/{uid}/download", headers=MASTER).status_code == 200
 
 
 def test_missing_ffmpeg_is_reported_not_fatal(tmp_path, catalog):
@@ -407,11 +407,11 @@ def test_without_mongo_uploads_still_work_and_listing_says_why(tmp_path):
     s = Settings(data_dir=tmp_path, api_key="secret", min_free_bytes=0)
     with TestClient(create_app(s)) as c:
         uid, _ = upload(c, fake_mp4())
-        assert c.get(f"/videos/{uid}/download", headers=MASTER).status_code == 200
-        r = c.get("/uploads", headers=MASTER)
+        assert c.get(f"/api/v1/videos/{uid}/download", headers=MASTER).status_code == 200
+        r = c.get("/api/v1/uploads", headers=MASTER)
         assert r.status_code == 503 and "MONGO_URI" in r.json()["detail"]
-        assert c.patch(f"/videos/{uid}", headers=MASTER, json={"title": "x"}).status_code == 503
-        assert c.delete(f"/videos/{uid}", headers=MASTER).status_code == 204     # file management needs no database
+        assert c.patch(f"/api/v1/videos/{uid}", headers=MASTER, json={"title": "x"}).status_code == 503
+        assert c.delete(f"/api/v1/videos/{uid}", headers=MASTER).status_code == 204     # file management needs no database
 
 
 class BrokenCollection:
@@ -441,8 +441,8 @@ def test_mongo_down_stops_being_asked_instead_of_slowing_every_upload(tmp_path):
         for _ in range(3):
             upload(c, fake_mp4())                                         # 3 uploads = 6 catalogue writes if not paused
         assert CountingBroken.calls <= first + 1
-        assert c.get("/uploads", headers=MASTER).status_code == 503
-        assert c.patch(f"/videos/{'0' * 32}", headers=MASTER, json={"title": "x"}).status_code == 503
+        assert c.get("/api/v1/uploads", headers=MASTER).status_code == 503
+        assert c.patch(f"/api/v1/videos/{'0' * 32}", headers=MASTER, json={"title": "x"}).status_code == 503
 
 
 def test_catalogue_recovers_and_resyncs_after_an_outage(tmp_path):
@@ -465,8 +465,8 @@ def test_mongo_down_never_fails_an_upload(tmp_path):
     s = Settings(data_dir=tmp_path, api_key="secret", min_free_bytes=0)
     with TestClient(create_app(s, Catalog(BrokenCollection()))) as c:
         uid, _ = upload(c, fake_mp4())
-        assert c.get(f"/videos/{uid}/download", headers=MASTER).status_code == 200
-        assert c.get("/uploads", headers=MASTER).status_code == 503
+        assert c.get(f"/api/v1/videos/{uid}/download", headers=MASTER).status_code == 200
+        assert c.get("/api/v1/uploads", headers=MASTER).status_code == 503
 
 
 def test_reconcile_imports_videos_that_predate_the_catalogue(tmp_path, catalog, real_mp4):
@@ -488,7 +488,7 @@ def test_reconcile_twice_changes_nothing_and_keeps_edited_titles(tmp_path, catal
     storage.ensure_dirs(s)
     with TestClient(create_app(s, catalog)) as c:
         uid, _ = upload(c, fake_mp4())
-        c.patch(f"/videos/{uid}", headers=MASTER, json={"title": "Mine"})
+        c.patch(f"/api/v1/videos/{uid}", headers=MASTER, json={"title": "Mine"})
         wait_thumb(c, uid, "failed")
         before = catalog.col.count_documents({})
         reconcile(s, catalog)
@@ -500,7 +500,7 @@ def test_reconcile_twice_changes_nothing_and_keeps_edited_titles(tmp_path, catal
 
 
 def make_link(client, uid):
-    r = client.post(f"/videos/{uid}/link", headers=MASTER)
+    r = client.post(f"/api/v1/videos/{uid}/link", headers=MASTER)
     assert r.status_code == 200
     return r.json()
 
@@ -515,7 +515,7 @@ def test_signed_link_downloads_without_the_key_and_supports_ranges(client):
     r = client.get(link["url"] + "&disposition=inline", headers={"Range": "bytes=10-19"})
     assert r.status_code == 206 and r.content == data[10:20] and "inline" in r.headers["content-disposition"]
     assert client.head(link["url"]).status_code == 200
-    assert client.get(f"/videos/{uid}/download", headers=MASTER).status_code == 200   # the key still works
+    assert client.get(f"/api/v1/videos/{uid}/download", headers=MASTER).status_code == 200   # the key still works
 
 
 def test_signed_link_is_limited_in_time_scope_and_integrity(client):
@@ -532,12 +532,12 @@ def test_signed_link_is_limited_in_time_scope_and_integrity(client):
     assert client.get(f"{path}?exp={int(exp) + 1000}&sig={sig}").status_code == 401                   # expiry extended by hand
     assert client.get(f"{path}?exp={exp}&sig={sig[:-1]}{'0' if sig[-1] != '0' else '1'}").status_code == 401  # tampered signature
     assert client.get(f"{path}?exp={exp}").status_code == 401 and client.get(f"{path}?sig={sig}").status_code == 401
-    assert client.get(f"/videos/{other}/download?exp={exp}&sig={sig}").status_code == 401              # another video
+    assert client.get(f"/api/v1/videos/{other}/download?exp={exp}&sig={sig}").status_code == 401              # another video
     assert client.get(f"{path}?exp=abc&sig={sig}").status_code == 422
     # a link opens the download route and nothing else
-    assert client.delete(f"/videos/{uid}?exp={exp}&sig={sig}").status_code == 401
-    assert client.get(f"/videos/{uid}/thumbnail?exp={exp}&sig={sig}").status_code == 401
-    assert client.get(f"/videos/{uid}?exp={exp}&sig={sig}").status_code == 401
+    assert client.delete(f"/api/v1/videos/{uid}?exp={exp}&sig={sig}").status_code == 401
+    assert client.get(f"/api/v1/videos/{uid}/thumbnail?exp={exp}&sig={sig}").status_code == 401
+    assert client.get(f"/api/v1/videos/{uid}?exp={exp}&sig={sig}").status_code == 401
     # The probes above are nine failed authentications — one short of the
     # rate limiter's block. Reset it so the last check tests the link itself,
     # not the limiter (the limiter is covered in test_security.py).
@@ -547,21 +547,21 @@ def test_signed_link_is_limited_in_time_scope_and_integrity(client):
 
 def test_link_route_needs_the_master_key_and_a_real_video(client):
     uid, tok = upload(client, fake_mp4())
-    assert client.post(f"/videos/{uid}/link").status_code == 401
-    assert client.post(f"/videos/{uid}/link", headers=tok).status_code == 401
-    assert client.post(f"/videos/{'0' * 32}/link", headers=MASTER).status_code == 404
-    assert client.post("/videos/..%2Fx/link", headers=MASTER).status_code == 404
+    assert client.post(f"/api/v1/videos/{uid}/link").status_code == 401
+    assert client.post(f"/api/v1/videos/{uid}/link", headers=tok).status_code == 401
+    assert client.post(f"/api/v1/videos/{'0' * 32}/link", headers=MASTER).status_code == 404
+    assert client.post("/api/v1/videos/..%2Fx/link", headers=MASTER).status_code == 404
 
 
 def test_link_with_auth_disabled_is_a_plain_url(tmp_path):
     s = Settings(data_dir=tmp_path, api_key=None, min_free_bytes=0)
     data = fake_mp4()
     with TestClient(create_app(s)) as c:
-        info = c.post("/uploads", json={"filename": "a.mp4", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()
-        c.patch(f"/uploads/{info['upload_id']}", headers={"Upload-Offset": "0"}, content=data)
-        c.post(f"/uploads/{info['upload_id']}/complete")
-        link = c.post(f"/videos/{info['upload_id']}/link").json()
-        assert link == {"url": f"/videos/{info['upload_id']}/download", "expires_in": None}
+        info = c.post("/api/v1/uploads", json={"filename": "a.mp4", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()
+        c.patch(f"/api/v1/uploads/{info['upload_id']}", headers={"Upload-Offset": "0"}, content=data)
+        c.post(f"/api/v1/uploads/{info['upload_id']}/complete")
+        link = c.post(f"/api/v1/videos/{info['upload_id']}/link").json()
+        assert link == {"url": f"/api/v1/videos/{info['upload_id']}/download", "expires_in": None}
         assert c.get(link["url"]).content == data
 
 

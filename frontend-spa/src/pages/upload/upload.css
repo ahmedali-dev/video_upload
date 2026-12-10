@@ -1,0 +1,179 @@
+/* Upload page (phase c): ported from the legacy upload.css, scoped under
+   .upload-page so generic class names (.row, .actions, .spin…) cannot
+   leak into the shell or later pages. Logical properties throughout;
+   button/link text centred and control icons 19px (v38 rules); skeleton
+   pulse still under reduced motion. No Delivery rail. */
+
+.upload-page #msg { min-height: 1.5em; margin: 0 0 14px; font-size: 14px; }
+.upload-page #msg.error { color: var(--danger); font-weight: 600; }
+.upload-page #msg.ok { color: var(--ok); font-weight: 600; }
+.upload-page #msg.note { color: var(--muted); }
+
+.upload-page .page-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.upload-page .page-head .titles { flex: 1; min-width: 240px; }
+.upload-page .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.upload-page .sub { color: var(--muted); margin-top: 6px; max-width: 68ch; font-size: 14px; }
+.upload-page .head-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.upload-page .pill.plain::before { display: none; }
+
+.upload-page .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.upload-page .btn { justify-content: center; text-align: center; }
+.upload-page .btn.icon { width: 40px; height: 40px; padding: 0; justify-content: center; position: relative; flex: none; }
+.upload-page .btn.icon svg { width: 19px; height: 19px; flex: none; }
+.upload-page .btn:disabled { opacity: .5; cursor: not-allowed; }
+.upload-page .btn.outline-danger { color: var(--danger); border-color: #fecaca; }
+.upload-page .btn.outline-danger:hover { background: var(--danger-soft); border-color: var(--danger); }
+.upload-page .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(100,116,139,.25); border-top-color: var(--accent); animation: upload-spin .7s linear infinite; flex: none; display: inline-block; }
+@keyframes upload-spin { to { transform: rotate(360deg); } }
+.upload-page .chk { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); margin: 0; font-weight: 500; font-size: 13px; white-space: nowrap; }
+.upload-page label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 14px; }
+.upload-page .help { color: var(--muted); font-size: 12px; }
+.upload-page input[type=text], .upload-page input[type=url], .upload-page input[type=search] {
+  font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line-strong);
+  border-radius: 8px; padding: 9px 11px; width: 100%;
+}
+.upload-page input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-ring); }
+
+/* tabs (link / TikTok profile) */
+.upload-page .qtabs { display: inline-flex; gap: 2px; background: var(--cell-off); border-radius: 999px; padding: 3px; margin-bottom: 14px; flex-wrap: wrap; }
+.upload-page .qtab { border: 0; background: transparent; border-radius: 999px; padding: 7px 13px; font: inherit; font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer; display: inline-flex; gap: 7px; align-items: center; justify-content: center; text-align: center; }
+.upload-page .qtab:hover { color: var(--ink); }
+.upload-page .qtab.on { background: var(--card); color: var(--ink); box-shadow: var(--shadow-sm); }
+
+/* download-from-a-link + TikTok panels */
+.upload-page .linkdl { border: 1px solid var(--line); border-radius: 20px; background: var(--card); padding: 16px 18px; margin-bottom: 14px; }
+.upload-page .linkdl h2 { font-size: 16px; margin: 0 0 4px; }
+.upload-page .linkdl .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+.upload-page .linkdl .row { display: flex; gap: 8px; }
+.upload-page .linkdl .row input { flex: 1; min-width: 0; font-size: 14px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.upload-page .linkdl .msg { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+.upload-page .linkdl .msg.err { color: var(--danger); }
+.upload-page .linkdl ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.upload-page .linkdl li { display: flex; align-items: center; gap: 10px; font-size: 13px; border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
+.upload-page .linkdl li .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-page .linkdl li .st { color: var(--muted); white-space: nowrap; }
+.upload-page .linkdl li .ok { color: var(--ok); font-weight: 600; white-space: nowrap; }
+.upload-page .linkdl li .bad { color: var(--danger); font-weight: 600; white-space: nowrap; overflow-wrap: anywhere; }
+
+/* drop zone */
+.upload-page #drop { border: 1.5px dashed var(--line-strong); border-radius: 8px; padding: 36px 20px; text-align: center; cursor: pointer; background: var(--bg); transition: border-color .15s, background .15s; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.upload-page #drop:hover, .upload-page #drop.over { border-color: var(--accent); background: var(--cell-off); }
+.upload-page .drop-ic { width: 56px; height: 56px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-dark); display: grid; place-items: center; margin-bottom: 10px; }
+.upload-page .drop-ic svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.upload-page #dropText { margin: 0; font-weight: 700; font-size: 16px; }
+.upload-page .drop-sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; max-width: 46ch; }
+.upload-page .accepted { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 14px; align-items: center; }
+.upload-page .accepted .albl { font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--muted); }
+.upload-page .accepted .fmt { font-size: 11px; font-weight: 700; border: 1px solid var(--line); background: var(--card); border-radius: 4px; padding: 2px 7px; }
+.upload-page .accepted .amax { font-size: 12px; color: var(--muted); margin-inline-start: 6px; }
+
+/* options row + custom dropdown */
+.upload-page #opts { display: flex; align-items: center; gap: 10px; margin: 16px 0 0; color: var(--muted); flex-wrap: wrap; }
+.upload-page #opts label { margin: 0; font-weight: 600; color: var(--ink); }
+.upload-page #parallelHint { font-size: 13px; color: var(--muted); line-height: 1.45; flex: 1 1 200px; }
+.upload-page .filter-input { flex: 0 1 220px; min-width: 0; width: auto; }
+.upload-page .dd { position: relative; display: inline-flex; min-width: 0; }
+.upload-page .dd > select { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.upload-page .dd-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-width: 76px; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; cursor: pointer; text-align: center; }
+.upload-page .dd-btn:hover { border-color: var(--line-strong); }
+.upload-page .dd-btn[aria-expanded=true] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+.upload-page .dd-btn .dd-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-page .dd-btn svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
+.upload-page .dd-btn[aria-expanded=true] svg { transform: rotate(180deg); }
+.upload-page .dd-menu { position: absolute; inset-inline-start: 0; top: calc(100% + 6px); z-index: 60; width: max-content; min-width: 100%; max-width: 320px; max-height: 260px; overflow-y: auto; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); box-shadow: 0 12px 32px rgba(15,20,25,.16); }
+.upload-page .dd-menu.up { top: auto; bottom: calc(100% + 6px); }
+.upload-page .dd-opt { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink); text-align: start; cursor: pointer; }
+.upload-page .dd-opt:hover, .upload-page .dd-opt.active { background: var(--cell-off); }
+.upload-page .dd-opt[aria-selected=true] { color: var(--blue-ink); }
+.upload-page .dd-opt .tick { width: 16px; flex: none; color: var(--blue); font-weight: 800; visibility: hidden; }
+.upload-page .dd-opt[aria-selected=true] .tick { visibility: visible; }
+.upload-page .dd-opt .dd-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* file list */
+.upload-page #list { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 10px; }
+.upload-page #list li { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; gap: 12px; background: var(--card); box-shadow: var(--shadow-sm); }
+.upload-page #list li[data-state=done] { border-color: var(--accent); }
+.upload-page #list li[data-state=error] { border-color: #fecaca; background: #fff7f7; }
+.upload-page #list li[data-state=active] { border-color: var(--accent); }
+.upload-page .fthumb { width: 104px; height: 72px; border-radius: 6px; background: var(--ink); flex: none; overflow: hidden; position: relative; display: grid; place-items: center; color: #fff; }
+.upload-page .fthumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.upload-page .fthumb .fdur { position: absolute; inset-inline-end: 5px; bottom: 5px; background: rgba(0,0,0,.72); color: #fff; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; direction: ltr; }
+.upload-page .fthumb .fno { font-size: 20px; opacity: .6; }
+.upload-page .fbody { flex: 1; min-width: 0; display: grid; gap: 6px; align-content: start; }
+.upload-page .fbody .top { min-width: 0; display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.upload-page .fname { flex: 1; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: 14px; }
+.upload-page .fsize { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.upload-page .fbody .bot { display: flex; justify-content: space-between; gap: 12px; align-items: center; font-size: 13px; color: var(--muted); }
+.upload-page .fbody .bot .spin { width: 16px; height: 16px; }
+.upload-page .fbody .bot .st { flex: 1; min-width: 0; }
+.upload-page .st { overflow-wrap: anywhere; }
+.upload-page li[data-state=error] .st { color: var(--danger); font-weight: 600; }
+.upload-page li[data-state=done] .st { color: var(--ok); }
+.upload-page .rm { background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; padding: 4px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
+.upload-page .rm svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.upload-page .rm:hover { border-color: #fecaca; color: var(--danger); background: #fff7f7; }
+
+/* overall status + actions */
+.upload-page #progressBox { margin-top: 20px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; box-shadow: var(--shadow-sm); }
+.upload-page .overall { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.upload-page .overall .spin { width: 22px; height: 22px; }
+.upload-page .overall .done-mark { width: 22px; height: 22px; border-radius: 50%; background: var(--ok); color: #fff; display: grid; place-items: center; font-size: 13px; flex: none; }
+.upload-page .actions { display: flex; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+
+/* TikTok profile tab */
+.upload-page .tt .tt-found { font-weight: 700; font-size: 14px; margin: 12px 0 0; }
+.upload-page .tt .tt-note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.upload-page .tt-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 12px 0 0; }
+.upload-page .tt-bar .chk { margin: 0; }
+.upload-page .tt-count { color: var(--muted); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.upload-page .ttgrid { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+/* The panel reuses the link panel's `linkdl` class, whose li rule makes
+   every <li> a flex row — that collapses the thumb (all children are
+   absolutely positioned) and the image with it. Cards are blocks. */
+.upload-page .ttgrid .ttcard { display: block; padding-top: 0; }
+.upload-page .ttcard { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); box-shadow: var(--shadow-sm); transition: border-color .15s, box-shadow .15s; min-width: 0; }
+.upload-page .ttcard.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
+.upload-page .ttthumb { position: relative; display: block; aspect-ratio: 9 / 16; background: #eff3f4; color: var(--muted); cursor: pointer; margin: 0; }
+.upload-page .ttthumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.upload-page .ttthumb .ttno { position: absolute; inset: 0; display: grid; place-items: center; font-size: 22px; opacity: .6; }
+.upload-page .ttthumb input[type=checkbox] { position: absolute; top: 8px; inset-inline-start: 8px; z-index: 2; width: 20px; height: 20px; margin: 0; cursor: pointer; accent-color: var(--accent); }
+.upload-page .ttthumb .ttdur { position: absolute; inset-inline-end: 8px; bottom: 8px; background: rgba(91,112,131,.82); color: #fff; font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: 4px; direction: ltr; font-variant-numeric: tabular-nums; }
+.upload-page .ttmeta { padding: 10px 12px; display: grid; gap: 3px; }
+.upload-page .tttitle { font-weight: 700; font-size: 13px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.upload-page .ttsub { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.upload-page .tt-name { margin-top: 16px; }
+.upload-page .tt-name .help { margin: 6px 0 0; min-height: 0; }
+.upload-page .tt-preview { margin-top: 10px; font-size: 13px; }
+.upload-page .tt-preview > span { font-weight: 600; color: var(--muted); }
+.upload-page .tt-preview ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; }
+.upload-page .tt-preview li { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-top: 0; padding-top: 0; display: block; }
+.upload-page .tt-actions { margin-top: 14px; }
+.upload-page .tt-batch { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.upload-page .tt-counts { color: var(--muted); font-size: 13px; font-weight: 600; margin: 0 0 8px; font-variant-numeric: tabular-nums; }
+.upload-page .tt-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.upload-page .tt-items li { display: flex; align-items: center; gap: 10px; font-size: 13px; border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
+.upload-page .tt-items li .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.upload-page .tt-items li .st { color: var(--muted); white-space: nowrap; }
+.upload-page .tt-items li .ok { color: var(--ok); font-weight: 600; white-space: nowrap; }
+.upload-page .tt-items li .bad { color: var(--danger); font-weight: 600; white-space: nowrap; }
+.upload-page .tt-rights { color: var(--muted); font-size: 12px; margin: 14px 0 0; border-top: 1px solid var(--line); padding-top: 10px; }
+.upload-page .tt-showing { color: var(--muted); font-size: 13px; margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.upload-page .more { display: flex; justify-content: center; margin-top: 14px; }
+/* Loading skeletons: grey pulsing placeholders, still under reduced motion. */
+.upload-page .ttskel { pointer-events: none; }
+.upload-page .ttskel-thumb { background: linear-gradient(90deg, #e7ecee 25%, #f3f6f7 50%, #e7ecee 75%); background-size: 200% 100%; animation: tt-pulse 1.2s ease-in-out infinite; cursor: default; }
+.upload-page .ttskel-line { display: block; height: 12px; border-radius: 4px; background: #e7ecee; animation: tt-pulse 1.2s ease-in-out infinite; }
+.upload-page .ttskel-line.short { width: 60%; }
+@keyframes tt-pulse { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+@media (max-width: 560px) {
+  .upload-page .fthumb { width: 84px; height: 60px; }
+  .upload-page .ttgrid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+  .upload-page .page-head .titles { min-width: 0; }
+  .upload-page .filter-input { flex: 1 1 160px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .upload-page .ttskel-thumb, .upload-page .ttskel-line { animation: none; }
+  .upload-page .spin { animation-duration: 1.6s; }
+  .upload-page #drop, .upload-page .ttcard, .upload-page .dd-btn svg { transition: none; }
+}

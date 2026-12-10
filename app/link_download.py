@@ -79,15 +79,20 @@ def _last_lines(text: str, count: int = 3) -> str:
     return " ".join(lines[-count:])[:300]
 
 
-def fetch_info(url: str, ytdlp: str, timeout: int = INFO_TIMEOUT) -> dict:
+def fetch_info(url: str, ytdlp: str, timeout: int = INFO_TIMEOUT,
+               cookies: Optional[str] = None) -> dict:
     """Ask yt-dlp what a link is, without downloading it.
 
     Returns {"title", "site", "duration", "size", "ext"}. Raises
     LinkDownloadError when the link is not a video yt-dlp can read.
     """
+    cmd = [ytdlp, "--no-playlist", "--skip-download", "-J", "--no-warnings"]
+    if cookies:
+        cmd += ["--cookies", cookies]
+    cmd.append(url)
     try:
         proc = subprocess.run(
-            [ytdlp, "--no-playlist", "--skip-download", "-J", "--no-warnings", url],
+            cmd,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
     except FileNotFoundError as exc:
         raise LinkDownloadError("yt-dlp is not installed on this server.") from exc
@@ -132,7 +137,7 @@ def _parse_progress(line: str, on_progress: Optional[Callable]) -> None:
 
 def download(url: str, dest_dir: Path, ytdlp: str, max_bytes: int,
              on_progress: Optional[Callable] = None,
-             timeout: int = DOWNLOAD_TIMEOUT) -> Path:
+             timeout: int = DOWNLOAD_TIMEOUT, cookies: Optional[str] = None) -> Path:
     """Download the link into ``dest_dir`` and return the finished video file.
 
     Progress (downloaded bytes, total bytes, percent) is reported through
@@ -145,8 +150,10 @@ def download(url: str, dest_dir: Path, ytdlp: str, max_bytes: int,
            _PROGRESS_PREFIX.strip() + " %(progress._percent_str)s "
            "%(progress.downloaded_bytes)s %(progress.total_bytes)s",
            "-f", FORMAT, "--merge-output-format", "mp4", "--remux-video", "mp4",
-           "--max-filesize", str(max_bytes),
-           "-o", str(dest_dir / "video.%(ext)s"), url]
+           "--max-filesize", str(max_bytes)]
+    if cookies:
+        cmd += ["--cookies", cookies]
+    cmd += ["-o", str(dest_dir / "video.%(ext)s"), url]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, bufsize=1)
     # The worker thread reads the combined output; a watchdog kills a download

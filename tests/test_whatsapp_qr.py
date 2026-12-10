@@ -1,5 +1,5 @@
-"""WhatsApp QR setup: GET /whatsapp/qr, POST /whatsapp/connect, POST /whatsapp/logout,
-and the /v1/front-end/whatsapp page. No WhatsApp account or network needed."""
+"""WhatsApp QR setup: GET /api/v1/whatsapp/qr, POST /api/v1/whatsapp/connect, POST /api/v1/whatsapp/logout,
+and the /whatsapp page. No WhatsApp account or network needed."""
 import io
 import time
 
@@ -166,23 +166,23 @@ def test_new_attempt_clears_the_previous_qr(tmp_path):
 def test_qr_endpoint_serves_the_waiting_qr(tmp_path):
     svc, _ = _service(tmp_path, lambda h, b: h.on_qr(b"waiting-for-scan"))
     with _client(tmp_path, svc) as c:  # lifespan login waits 1 s, then gives up; the QR stays
-        r = c.get("/whatsapp/qr", headers=MASTER)
+        r = c.get("/api/v1/whatsapp/qr", headers=MASTER)
         assert r.status_code == 200 and r.headers["content-type"] == "image/png"
         assert r.content[:8] == b"\x89PNG\r\n\x1a\n"
-        assert c.get("/whatsapp/qr").status_code == 401  # master key only
+        assert c.get("/api/v1/whatsapp/qr").status_code == 401  # master key only
 
 
 def test_qr_endpoint_is_409_when_connected(tmp_path):
     svc, _ = _service(tmp_path, lambda h, b: (h.on_qr(b"x"), setattr(b, "_connected", True), h.on_connected()))
     with _client(tmp_path, svc) as c:
-        r = c.get("/whatsapp/qr", headers=MASTER)
+        r = c.get("/api/v1/whatsapp/qr", headers=MASTER)
         assert r.status_code == 409 and "already connected" in r.json()["detail"]
 
 
 def test_qr_endpoint_is_404_when_no_scan_is_waiting(tmp_path):
     svc, _ = _service(tmp_path, lambda h, b: h.on_exit("boom"))
     with _client(tmp_path, svc) as c:
-        r = c.get("/whatsapp/qr", headers=MASTER)
+        r = c.get("/api/v1/whatsapp/qr", headers=MASTER)
         assert r.status_code == 404
 
 
@@ -191,7 +191,7 @@ def test_qr_endpoint_with_waha_backend(tmp_path):
                                    whatsapp_login_timeout_seconds=1),
                           backend_factory=lambda: StubWahaBackend(StubHttp(qr_png())), out=lambda *_: None)
     with _client(tmp_path, svc) as c:
-        r = c.get("/whatsapp/qr", headers=MASTER)
+        r = c.get("/api/v1/whatsapp/qr", headers=MASTER)
         assert r.status_code == 200 and r.content == qr_png()
 
 
@@ -209,17 +209,17 @@ def test_qr_connect_and_logout_endpoints(tmp_path):
 
     svc, _ = _service(tmp_path, script, timeout=1)
     with _client(tmp_path, svc) as c:
-        assert c.get("/whatsapp/status", headers=MASTER).json()["connected"] is False
-        r = c.post("/whatsapp/connect", headers=MASTER)
+        assert c.get("/api/v1/whatsapp/status", headers=MASTER).json()["connected"] is False
+        r = c.post("/api/v1/whatsapp/connect", headers=MASTER)
         assert r.status_code == 202 and r.json()["status"] == "connecting"
-        assert c.post("/whatsapp/connect", headers=MASTER).json()["status"] == "connecting"  # no second login
+        assert c.post("/api/v1/whatsapp/connect", headers=MASTER).json()["status"] == "connecting"  # no second login
         for _ in range(50):
-            if c.get("/whatsapp/status", headers=MASTER).json()["connected"]:
+            if c.get("/api/v1/whatsapp/status", headers=MASTER).json()["connected"]:
                 break
             time.sleep(0.1)
-        assert c.get("/whatsapp/status", headers=MASTER).json()["connected"] is True
-        assert c.post("/whatsapp/connect", headers=MASTER).status_code == 409
-        assert c.post("/whatsapp/connect").status_code == 401
+        assert c.get("/api/v1/whatsapp/status", headers=MASTER).json()["connected"] is True
+        assert c.post("/api/v1/whatsapp/connect", headers=MASTER).status_code == 409
+        assert c.post("/api/v1/whatsapp/connect").status_code == 401
 
 
 def test_logout_endpoint_unlinks(tmp_path):
@@ -227,22 +227,23 @@ def test_logout_endpoint_unlinks(tmp_path):
                                    whatsapp_login_timeout_seconds=1),
                           backend_factory=lambda: StubWahaBackend(StubHttp(qr_png())), out=lambda *_: None)
     with _client(tmp_path, svc) as c:
-        r = c.post("/whatsapp/logout", headers=MASTER)
+        r = c.post("/api/v1/whatsapp/logout", headers=MASTER)
         assert r.status_code == 200 and r.json()["state"] == "logged_out"
-        assert c.post("/whatsapp/logout").status_code == 401
+        assert c.post("/api/v1/whatsapp/logout").status_code == 401
 
 
 def test_qr_endpoints_are_503_without_whatsapp(tmp_path):
     with TestClient(create_app(Settings(data_dir=tmp_path, api_key="secret", min_free_bytes=0,
                                        whatsapp_enabled=False))) as c:
-        assert c.get("/whatsapp/qr", headers=MASTER).status_code == 503
-        assert c.post("/whatsapp/connect", headers=MASTER).status_code == 503
-        assert c.post("/whatsapp/logout", headers=MASTER).status_code == 503
+        assert c.get("/api/v1/whatsapp/qr", headers=MASTER).status_code == 503
+        assert c.post("/api/v1/whatsapp/connect", headers=MASTER).status_code == 503
+        assert c.post("/api/v1/whatsapp/logout", headers=MASTER).status_code == 503
 
 
 def test_whatsapp_setup_page_serves(tmp_path):
     with TestClient(create_app(Settings(data_dir=tmp_path, api_key="secret", min_free_bytes=0,
                                        whatsapp_enabled=False))) as c:
-        r = c.get("/v1/front-end/whatsapp")
-        assert r.status_code == 200 and "whatsapp" in r.text.lower()
+        r = c.get("/whatsapp")
+        # v45: the SPA shell serves the setup page route.
+        assert r.status_code == 200 and '<div id="root"></div>' in r.text
         assert "content-security-policy" in r.headers

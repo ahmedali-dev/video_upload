@@ -9,7 +9,7 @@ The server is logged in to WhatsApp as a *linked device* of one phone, exactly l
 The server logs in in the background after it starts serving (unless VIDEO_UPLOAD_WHATSAPP_REQUIRED
 is set, in which case start-up waits for the login): if there is no saved session, the login waits
 until a QR code is scanned (WhatsApp > Linked devices > Link a device). The code is shown on the
-WhatsApp setup page (/v1/front-end/whatsapp), not in the terminal. The session is stored in a
+WhatsApp setup page (/whatsapp), not in the terminal. The session is stored in a
 small database file and reused, so the QR is needed only once.
 
     python -m app.whatsapp login            pair ahead of time (QR in the terminal)
@@ -753,7 +753,7 @@ class WhatsAppService:
             if not terminal_qr:
                 if not noted["done"]:
                     noted["done"] = True
-                    self._out("WhatsApp: scan the QR code on the WhatsApp setup page (/v1/front-end/whatsapp)")
+                    self._out("WhatsApp: scan the QR code on the WhatsApp setup page (/whatsapp)")
                 return
             try:
                 print_qr(data, self._out)
@@ -971,7 +971,7 @@ class WhatsAppService:
         phone_lock = nullcontext() if self.settings.whatsapp_parallel_same_number else self._lock_for(self._phone_locks, phone)
         with phone_lock, self._send_slots:
             if not self.connected:
-                raise WhatsAppError(503, "WhatsApp is not connected. Scan the QR code on the WhatsApp setup page (/v1/front-end/whatsapp), "
+                raise WhatsAppError(503, "WhatsApp is not connected. Scan the QR code on the WhatsApp setup page (/whatsapp), "
                                          "or run `python -m app.whatsapp login`.")
             report("checking")
             t0 = time.monotonic()
@@ -1112,7 +1112,7 @@ class WhatsAppService:
         phone_lock = nullcontext() if self.settings.whatsapp_parallel_same_number else self._lock_for(self._phone_locks, phone)
         with phone_lock, self._send_slots:
             if not self.connected:
-                raise WhatsAppError(503, "WhatsApp is not connected. Scan the QR code on the WhatsApp setup page (/v1/front-end/whatsapp), "
+                raise WhatsAppError(503, "WhatsApp is not connected. Scan the QR code on the WhatsApp setup page (/whatsapp), "
                                          "or run `python -m app.whatsapp login`.")
             report("checking")
             t0 = time.monotonic()
@@ -1157,7 +1157,7 @@ class WhatsAppService:
         chat_lock = self._lock_for(self._phone_locks, chat_id)
         with chat_lock, self._send_slots:
             if not self.connected:
-                raise WhatsAppError(503, "WhatsApp is not connected. Scan the QR code on the WhatsApp setup page (/v1/front-end/whatsapp), "
+                raise WhatsAppError(503, "WhatsApp is not connected. Scan the QR code on the WhatsApp setup page (/whatsapp), "
                                          "or run `python -m app.whatsapp login`.")
             if chat_id.endswith("@c.us"):
                 phone = chat_id[:-len("@c.us")]
@@ -1183,7 +1183,7 @@ class WhatsAppService:
     def list_groups(self) -> list:
         """The groups this account is in, as [{"id", "name"}]. Raises WhatsAppError."""
         if not self.connected:
-            raise WhatsAppError(503, "WhatsApp is not connected. Scan the QR code on the WhatsApp setup page (/v1/front-end/whatsapp), "
+            raise WhatsAppError(503, "WhatsApp is not connected. Scan the QR code on the WhatsApp setup page (/whatsapp), "
                                      "or run `python -m app.whatsapp login`.")
         try:
             return self._backend.list_groups()

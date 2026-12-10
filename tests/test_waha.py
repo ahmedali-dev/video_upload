@@ -350,7 +350,7 @@ def test_big_video_is_sent_as_a_link_WAHA_downloads(tmp_path):
     fake = FakeWaha()
     http = httpx.Client(transport=httpx.MockTransport(fake), base_url="http://waha:3000", headers={"X-Api-Key": "k"})
     b = WahaBackend("http://waha:3000", "k", http=http, inline_max_bytes=500)
-    b.send("966501234567", video(tmp_path, 1000), "hi", "document", "movie.mp4", link="http://host.docker.internal:8000/videos/x/download?exp=1&sig=2")
+    b.send("966501234567", video(tmp_path, 1000), "hi", "document", "movie.mp4", link="http://host.docker.internal:8000/api/v1/videos/x/download?exp=1&sig=2")
     path, body = fake.sent[0]
     assert path == "/api/sendFile" and body["file"]["url"].startswith("http://host.docker.internal:8000/") and "data" not in body["file"]
     b.send("966501234567", video(tmp_path, 100), "hi", "video", "movie.mp4", link="http://x/y")      # small, but a link was supplied: by link too
@@ -380,13 +380,13 @@ def test_route_gives_waha_a_signed_link_from_the_public_url(tmp_path):
                                                                         inline_max_bytes=1000), out=lambda *_: None)
     with TestClient(create_app(settings, Catalog(mongomock.MongoClient(tz_aware=True)["t"]["videos"]), whatsapp=svc)) as c:
         uid = upload(c)
-        r = c.post(f"/videos/{uid}/whatsapp", headers=MASTER, json={"to": "0501234567"})
+        r = c.post(f"/api/v1/videos/{uid}/whatsapp", headers=MASTER, json={"to": "0501234567"})
         assert r.status_code == 200, r.text
         url = fake.sent[0][1]["file"]["url"]
-        assert url.startswith(f"http://host.docker.internal:8000/videos/{uid}/download?exp=")
+        assert url.startswith(f"http://host.docker.internal:8000/api/v1/videos/{uid}/download?exp=")
         # the link really downloads the video, with no API key
         pathq = url.split("8000", 1)[1]
-        assert c.get(pathq).status_code == 200 and c.get(f"/videos/{uid}/download").status_code == 401
+        assert c.get(pathq).status_code == 200 and c.get(f"/api/v1/videos/{uid}/download").status_code == 401
 
 
 def test_progress_reports_upload_bytes_in_order(tmp_path):

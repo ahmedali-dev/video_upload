@@ -1,0 +1,49 @@
+/* WhatsApp connect page (phase e): ported from the legacy whatsapp.css,
+   scoped under .whatsapp-page so generic class names (.panel, .pill,
+   .actions, .spin…) cannot leak into the shell or other pages. Logical
+   properties throughout for RTL. The QR frame goes fluid under 560px —
+   the legacy fixed 308px frame overflowed a 320px viewport once panel
+   and content padding are counted. */
+
+.whatsapp-page { max-width: 860px; margin-inline: auto; }
+.whatsapp-page #msg { color: var(--danger); font-size: 13px; font-weight: 600; margin: 0 0 12px; }
+.whatsapp-page #msg:empty { display: none; }
+.whatsapp-page .page-head { margin-bottom: 20px; }
+.whatsapp-page .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+.whatsapp-page .sub { color: var(--muted); margin-top: 6px; max-width: 68ch; font-size: 14px; }
+.whatsapp-page .qr-note { margin-top: 14px; }
+
+/* Icon-only buttons: the label lives in title / aria-label (legacy sizes). */
+.whatsapp-page .btn.icon { width: 42px; height: 42px; padding: 0; border-radius: 10px; }
+.whatsapp-page .btn.icon svg { width: 18px; height: 18px; }
+.whatsapp-page .btn.outline-danger { color: var(--danger); border-color: #fecaca; }
+.whatsapp-page .btn.outline-danger:hover { background: var(--danger-soft); border-color: var(--danger-bright); }
+.whatsapp-page .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+.whatsapp-page .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; box-shadow: var(--shadow-sm); margin-bottom: 16px; }
+.whatsapp-page .panel h2 { font-size: 15px; line-height: 26px; margin-bottom: 10px; }
+.whatsapp-page .panel p { color: var(--muted); font-size: 14px; }
+.whatsapp-page .panel p + p { margin-top: 6px; }
+.whatsapp-page .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin-top: 12px; font-size: 14px; }
+.whatsapp-page .kv dt { color: var(--muted); font-weight: 600; }
+.whatsapp-page .kv dd { margin: 0; overflow-wrap: anywhere; white-space: normal; text-align: start; }
+.whatsapp-page .qr-wrap { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; margin-top: 14px; }
+.whatsapp-page .qr-frame { background: #fff; border: 1px solid var(--line-strong); border-radius: 16px; padding: 14px; width: 308px; height: 308px; display: grid; place-items: center; flex: none; }
+.whatsapp-page .qr-frame img { width: 280px; height: 280px; display: block; }
+.whatsapp-page .qr-frame .spin { width: 32px; height: 32px; border-radius: 50%; border: 3px solid rgba(100,116,139,.25); border-top-color: var(--accent); animation: whatsapp-spin .7s linear infinite; }
+@keyframes whatsapp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .whatsapp-page .qr-frame .spin { animation: none; }
+}
+.whatsapp-page .steps { margin: 4px 0 0; padding-inline-start: 20px; color: var(--muted); font-size: 14px; display: grid; gap: 6px; }
+.whatsapp-page .steps b { color: var(--ink); }
+.whatsapp-page .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
+.whatsapp-page .actions .hint { color: var(--muted); font-size: 13px; }
+.whatsapp-page .ok-big { display: flex; align-items: center; gap: 12px; }
+.whatsapp-page .ok-big .tick { width: 44px; height: 44px; flex: none; border-radius: 50%; background: var(--ok-soft); color: var(--ok); display: grid; place-items: center; }
+.whatsapp-page .ok-big .tick svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+
+@media (max-width: 560px) {
+  .whatsapp-page .qr-frame { width: min(308px, 100%); height: auto; aspect-ratio: 1; }
+  .whatsapp-page .qr-frame img { width: 100%; height: auto; max-width: 280px; }
+}

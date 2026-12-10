@@ -305,20 +305,20 @@ def test_waha_downloads_the_converted_copy_through_a_variant_link(tmp_path):
     with TestClient(create_app(settings, cat, whatsapp=svc)) as c:
         mov = make_video(tmp_path / "in.mov", extra=["-pix_fmt", "yuv420p"])
         uid = upload(c, data=mov.read_bytes(), name="tour.mov")
-        assert c.get(f"/videos/{uid}/download?variant=whatsapp", headers=MASTER).status_code == 404    # nothing converted yet
-        r = c.post(f"/videos/{uid}/whatsapp", headers=MASTER, json={"to": "0501234567"})
+        assert c.get(f"/api/v1/videos/{uid}/download?variant=whatsapp", headers=MASTER).status_code == 404    # nothing converted yet
+        r = c.post(f"/api/v1/videos/{uid}/whatsapp", headers=MASTER, json={"to": "0501234567"})
         assert r.status_code == 200 and r.json()["sent_as"] == "video"
         url = fake.sent[0][1]["file"]["url"]
-        assert "variant=whatsapp" in url and url.startswith(f"http://host.docker.internal:8000/videos/{uid}/download?exp=")
+        assert "variant=whatsapp" in url and url.startswith(f"http://host.docker.internal:8000/api/v1/videos/{uid}/download?exp=")
         assert fake.sent[0][0] == "/api/sendVideo" and fake.sent[0][1]["file"]["filename"] == "tour.mp4"
         got = c.get(url.split("8000", 1)[1])                                                          # what WAHA downloads
         assert got.status_code == 200 and got.headers["content-type"] == "video/mp4"
         assert "tour.mp4" in got.headers["content-disposition"]
         assert got.content[4:8] == b"ftyp"                                                            # an MP4, not the .mov
-        assert c.get(f"/videos/{uid}/download?variant=whatsapp").status_code == 401                  # still needs the key or a signed link
-        assert c.get(f"/videos/{uid}/download?variant=other", headers=MASTER).status_code == 422
+        assert c.get(f"/api/v1/videos/{uid}/download?variant=whatsapp").status_code == 401                  # still needs the key or a signed link
+        assert c.get(f"/api/v1/videos/{uid}/download?variant=other", headers=MASTER).status_code == 422
         assert c.head(url.split("8000", 1)[1]).status_code == 200
-        assert c.get(f"/videos/{uid}/download", headers=MASTER).headers["content-type"] != "video/mp4"   # the original is unchanged
+        assert c.get(f"/api/v1/videos/{uid}/download", headers=MASTER).headers["content-type"] != "video/mp4"   # the original is unchanged
 
 
 def test_uploads_list_reports_the_whatsapp_copy(tmp_path):
@@ -334,7 +334,7 @@ def test_uploads_list_reports_the_whatsapp_copy(tmp_path):
         copy = media.whatsapp_copy_path(settings.whatsapp_convert_dir, entry.stored_as)
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_bytes(b"compressed-copy")
-        items = {i["upload_id"]: i for i in c.get("/uploads", headers=MASTER).json()["items"]}
+        items = {i["upload_id"]: i for i in c.get("/api/v1/uploads", headers=MASTER).json()["items"]}
         assert items[uid]["whatsapp_copy"] == {"size_bytes": len(b"compressed-copy")}
         assert "whatsapp_copy" not in items[other]
-        assert c.get(f"/videos/{uid}/download?variant=whatsapp", headers=MASTER).content == b"compressed-copy"
+        assert c.get(f"/api/v1/videos/{uid}/download?variant=whatsapp", headers=MASTER).content == b"compressed-copy"

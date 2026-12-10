@@ -131,7 +131,7 @@ def test_cleanup_loop_purges_whatsapp_every_sweep(tmp_path):
 def test_accel_redirect_download(tmp_path):
     with make_app(tmp_path, accel_redirect_prefix="/internal")[0] as c:
         uid = upload(c)
-        r = c.get(f"/videos/{uid}/download", headers=MASTER)
+        r = c.get(f"/api/v1/videos/{uid}/download", headers=MASTER)
         assert r.status_code == 200 and r.content == b""
         assert r.headers["x-accel-redirect"].startswith("/internal/videos/")
         assert r.headers["x-accel-redirect"].endswith(".mp4")
@@ -143,8 +143,8 @@ def test_accel_redirect_download(tmp_path):
 def test_accel_redirect_still_requires_auth(tmp_path):
     with make_app(tmp_path, accel_redirect_prefix="/internal")[0] as c:
         uid = upload(c)
-        assert c.get(f"/videos/{uid}/download").status_code == 401
-        assert c.get(f"/videos/{uid}/download", headers={"X-API-Key": "wrong"}).status_code == 401
+        assert c.get(f"/api/v1/videos/{uid}/download").status_code == 401
+        assert c.get(f"/api/v1/videos/{uid}/download", headers={"X-API-Key": "wrong"}).status_code == 401
 
 
 def test_accel_redirect_whatsapp_variant(tmp_path):
@@ -155,7 +155,7 @@ def test_accel_redirect_whatsapp_variant(tmp_path):
         copy = media.whatsapp_copy_path(settings.whatsapp_convert_dir, entry.stored_as)
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_bytes(b"converted")
-        r = c.get(f"/videos/{uid}/download?variant=whatsapp", headers=MASTER)
+        r = c.get(f"/api/v1/videos/{uid}/download?variant=whatsapp", headers=MASTER)
         assert r.status_code == 200 and r.content == b""
         assert r.headers["x-accel-redirect"] == f"/internal/whatsapp/convert/{copy.stem}.mp4"
 
@@ -163,9 +163,9 @@ def test_accel_redirect_whatsapp_variant(tmp_path):
 def test_download_streams_normally_without_accel_prefix(tmp_path):
     with make_app(tmp_path)[0] as c:
         uid = upload(c)
-        r = c.get(f"/videos/{uid}/download", headers=MASTER)
+        r = c.get(f"/api/v1/videos/{uid}/download", headers=MASTER)
         assert r.status_code == 200 and len(r.content) > 0
         assert "x-accel-redirect" not in r.headers
         # A Range request is still answered by the app itself.
-        r = c.get(f"/videos/{uid}/download", headers={**MASTER, "Range": "bytes=0-99"})
+        r = c.get(f"/api/v1/videos/{uid}/download", headers={**MASTER, "Range": "bytes=0-99"})
         assert r.status_code == 206 and r.headers["content-range"].startswith("bytes 0-99/")

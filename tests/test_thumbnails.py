@@ -118,7 +118,7 @@ def wa_client(settings, video, tmp_path):
 def extract(client, uid, timestamps=(0.5, 1.5, 2.5), **kw):
     body = {"timestamps": list(timestamps), "format": kw.pop("format", "jpg")}
     body.update(kw)
-    return client.post(f"/videos/{uid}/extract", headers=KEY, json=body)
+    return client.post(f"/api/v1/videos/{uid}/extract", headers=KEY, json=body)
 
 
 # ------------------------------------------------------------------ frame cutting
@@ -145,14 +145,14 @@ def test_extract_endpoint(client, video):
     for t, want in zip(thumbs, (0.5, 1.5, 2.5)):
         assert t["timestamp"] == want and t["format"] == "jpg"
         assert t["width"] == 640 and t["height"] == 360 and t["size_bytes"] > 1000
-        assert t["url"] == f"/extracts/{t['id']}"
+        assert t["url"] == f"/api/v1/extracts/{t['id']}"
         assert t["filename"].startswith("scene_t")
-    r = client.get(f"/videos/{uid}/extracts", headers=KEY)
+    r = client.get(f"/api/v1/videos/{uid}/extracts", headers=KEY)
     assert r.status_code == 200 and len(r.json()["thumbnails"]) == 3
-    r = client.get("/extracts", headers=KEY)
+    r = client.get("/api/v1/extracts", headers=KEY)
     assert len(r.json()["thumbnails"]) == 3
     first = r.json()["thumbnails"][0]
-    r = client.get(f"/extracts/{first['id']}", headers=KEY)
+    r = client.get(f"/api/v1/extracts/{first['id']}", headers=KEY)
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
     assert r.content[:2] == b"\xff\xd8"
 
@@ -169,41 +169,41 @@ def test_extract_validation(client, video):
 def test_delete_extract(client, video):
     uid, _ = video
     tid = extract(client, uid, timestamps=[1.0]).json()["thumbnails"][0]["id"]
-    assert client.delete(f"/extracts/{tid}", headers=KEY).status_code == 200
-    assert client.get(f"/extracts/{tid}", headers=KEY).status_code == 404
-    assert client.delete(f"/extracts/{tid}", headers=KEY).status_code == 404
-    assert client.get("/extracts", headers=KEY).json()["thumbnails"] == []
+    assert client.delete(f"/api/v1/extracts/{tid}", headers=KEY).status_code == 200
+    assert client.get(f"/api/v1/extracts/{tid}", headers=KEY).status_code == 404
+    assert client.delete(f"/api/v1/extracts/{tid}", headers=KEY).status_code == 404
+    assert client.get("/api/v1/extracts", headers=KEY).json()["thumbnails"] == []
 
 
 def test_zip_extracts(client, video):
     uid, _ = video
     thumbs = extract(client, uid, timestamps=[0.5, 2.0]).json()["thumbnails"]
-    r = client.post("/extracts/zip", headers=KEY, json={"thumbnail_ids": [t["id"] for t in thumbs]})
+    r = client.post("/api/v1/extracts/zip", headers=KEY, json={"thumbnail_ids": [t["id"] for t in thumbs]})
     assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
     names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
     assert sorted(names) == sorted(t["filename"] for t in thumbs)
-    assert client.post("/extracts/zip", headers=KEY, json={"thumbnail_ids": ["0" * 16]}).status_code == 404
+    assert client.post("/api/v1/extracts/zip", headers=KEY, json={"thumbnail_ids": ["0" * 16]}).status_code == 404
 
 
 def test_primary_thumbnail(client, video, settings):
     uid, _ = video
     tid = extract(client, uid, timestamps=[1.0]).json()["thumbnails"][0]["id"]
-    r = client.post(f"/videos/{uid}/primary-thumbnail", headers=KEY, json={"thumbnail_id": tid})
+    r = client.post(f"/api/v1/videos/{uid}/primary-thumbnail", headers=KEY, json={"thumbnail_id": tid})
     assert r.status_code == 200, r.text
-    assert r.json()["thumbnail_url"] == f"/videos/{uid}/thumbnail"
-    r = client.get(f"/videos/{uid}/thumbnail", headers=KEY)
+    assert r.json()["thumbnail_url"] == f"/api/v1/videos/{uid}/thumbnail"
+    r = client.get(f"/api/v1/videos/{uid}/thumbnail", headers=KEY)
     assert r.status_code == 200
     assert media.probe(settings.thumbnails_dir / f"{uid}.jpg")["width"] == 1080
-    assert client.get("/extracts", headers=KEY).json()["thumbnails"][0]["primary"] is True
-    assert client.post(f"/videos/{uid}/primary-thumbnail", headers=KEY,
+    assert client.get("/api/v1/extracts", headers=KEY).json()["thumbnails"][0]["primary"] is True
+    assert client.post(f"/api/v1/videos/{uid}/primary-thumbnail", headers=KEY,
                         json={"thumbnail_id": "0" * 16}).status_code == 404
 
 
 def test_video_delete_removes_extracts(client, video):
     uid, _ = video
     extract(client, uid, timestamps=[1.0])
-    assert client.delete(f"/videos/{uid}", headers=KEY).status_code == 204
-    assert client.get("/extracts", headers=KEY).json()["thumbnails"] == []
+    assert client.delete(f"/api/v1/videos/{uid}", headers=KEY).status_code == 204
+    assert client.get("/api/v1/extracts", headers=KEY).json()["thumbnails"] == []
 
 
 # ------------------------------------------------------------------ sending images
@@ -211,7 +211,7 @@ def test_video_delete_removes_extracts(client, video):
 def _wait_sent(c, batch_id, n, timeout=25):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        r = c.get(f"/whatsapp/queue?batch_id={batch_id}", headers=KEY)
+        r = c.get(f"/api/v1/whatsapp/queue?batch_id={batch_id}", headers=KEY)
         jobs = r.json()["jobs"]
         if len(jobs) == n and all(j["status"] == "sent" for j in jobs):
             return jobs
@@ -223,7 +223,7 @@ def test_send_images_end_to_end(wa_client, video):
     c, fake = wa_client
     uid, _ = video
     thumbs = extract(c, uid, timestamps=[0.5, 2.0]).json()["thumbnails"]
-    r = c.post("/whatsapp/send-images", headers=KEY,
+    r = c.post("/api/v1/whatsapp/send-images", headers=KEY,
                json={"to": ["966501234567"], "thumbnail_ids": [t["id"] for t in thumbs],
                      "caption": "frames from scene"})
     assert r.status_code == 202, r.text
@@ -250,13 +250,13 @@ def test_send_images_dedup(wa_client, video):
     # Pause the queue so the first job is still waiting when the second request arrives:
     # the dedup guard only covers jobs still queued or sending, by design (a finished send
     # is a new send, not a duplicate).
-    assert c.post("/whatsapp/queue/pause", headers=KEY, json={"paused": True}).status_code == 200
-    first = c.post("/whatsapp/send-images", headers=KEY, json=payload)
+    assert c.post("/api/v1/whatsapp/queue/pause", headers=KEY, json={"paused": True}).status_code == 200
+    first = c.post("/api/v1/whatsapp/send-images", headers=KEY, json=payload)
     assert first.status_code == 202 and first.json()["queued"] == 1
-    second = c.post("/whatsapp/send-images", headers=KEY, json=payload)
+    second = c.post("/api/v1/whatsapp/send-images", headers=KEY, json=payload)
     assert second.status_code == 202
     assert second.json()["queued"] == 0 and second.json()["duplicates"] == 1
-    assert c.post("/whatsapp/queue/pause", headers=KEY, json={"paused": False}).status_code == 200
+    assert c.post("/api/v1/whatsapp/queue/pause", headers=KEY, json={"paused": False}).status_code == 200
     _wait_sent(c, first.json()["batch_id"], 1)
 
 
@@ -264,11 +264,11 @@ def test_send_images_validation(wa_client, video):
     c, fake = wa_client
     uid, _ = video
     tid = extract(c, uid, timestamps=[1.0]).json()["thumbnails"][0]["id"]
-    r = c.post("/whatsapp/send-images", headers=KEY,
+    r = c.post("/api/v1/whatsapp/send-images", headers=KEY,
                json={"to": ["966501234567"], "thumbnail_ids": ["0" * 16]})
     assert r.status_code == 404
-    assert c.get("/whatsapp/queue", headers=KEY).json()["counts"]["queued"] == 0
-    r = c.post("/whatsapp/send-images", headers=KEY, json={"to": ["not-a-number"], "thumbnail_ids": [tid]})
+    assert c.get("/api/v1/whatsapp/queue", headers=KEY).json()["counts"]["queued"] == 0
+    r = c.post("/api/v1/whatsapp/send-images", headers=KEY, json={"to": ["not-a-number"], "thumbnail_ids": [tid]})
     assert r.status_code == 400
 
 

@@ -19,7 +19,7 @@ A resumable upload service for large video files, designed to sit behind your ow
       │ 5. send the video bytes (chunks), using only the upload_token                      │
       └────────────────────────────────────────────────────────────────────────────────────┘
       │ 6. POST …/complete  (upload server verifies size, hash, format)
-      │ 7. "I'm done" ──► Main server ── GET /uploads/{id} (master key) ──► confirms it is really complete
+      │ 7. "I'm done" ──► Main server ── GET /api/v1/uploads/{id} (master key) ──► confirms it is really complete
 ```
 
 **Why this shape**
@@ -42,37 +42,39 @@ The token is returned once, when the upload is created. The server stores only i
 
 ## 2. Upload server routes
 
-Base URL: `http://<upload-server-ip>:8000` · Interactive docs: `/docs` (off by default; set `VIDEO_UPLOAD_DISABLE_DOCS=0`)
+Base URL: `http://<upload-server-ip>:8000` · API prefix: `/api/v1` (since v40) · Interactive docs: `/api/v1/docs` (off by default; set `VIDEO_UPLOAD_DISABLE_DOCS=0`)
+
+The pre-v40 root paths (`/uploads`, `/videos`, `/whatsapp/send`, …) and the old `/v1/front-end/*` pages answer a `308` redirect to the paths below while `VIDEO_UPLOAD_LEGACY_REDIRECTS` is on (the default), so existing clients and signed links keep working; new clients should call `/api/v1` directly. The redirects are removed one release after the 41 Real Estate app moves to `/api/v1`.
 
 | Method | Path | Credential | Purpose |
 |---|---|---|---|
-| `GET` | `/health` | none (minimal body) | Liveness; the full body (free space, `auth_required`, ffmpeg, catalogue, WhatsApp) needs a valid master or read-only key |
-| `POST` | `/uploads` | **master key** | Start an upload, returns `upload_id` and `upload_token` |
-| `GET` | `/uploads/{id}` | master or token | Progress (how many bytes the server has) |
-| `PATCH` | `/uploads/{id}` | master or token | Send bytes (a chunk or the whole file) |
-| `POST` | `/uploads/{id}/complete` | master or token | Verify and finalize |
-| `DELETE` | `/uploads/{id}` | master or token | Abort and delete the partial file |
-| `GET` | `/videos` | master or **read-only key** | List finished files |
-| `GET` | `/videos/{id}` | master or **read-only key** | Metadata of one finished video (size, type, name) |
-| `POST` | `/videos/from-link` | **master key** | Download a video from a TikTok/YouTube/Instagram link (`{"url"}`) → `202` with the job; one at a time, poll the job |
-| `GET` | `/videos/from-link` | master or **read-only key** | Recent link downloads (newest first, 20) + `ytdlp_available` |
-| `GET` | `/videos/from-link/{id}` | master or **read-only key** | One link download: `status` (`queued`/`downloading`/`ready`/`failed`), `title`, `site`, `duration_seconds`, `size_bytes`, `downloaded_bytes`, `total_bytes`, `percent`, `error`, `upload_id` |
-| `GET` / `HEAD` | `/videos/{id}/download` | master, read-only, or a signed link | Stream a finished video (server to server); with `VIDEO_UPLOAD_ACCEL_REDIRECT_PREFIX` set, an empty 200 with `X-Accel-Redirect` instead |
-| `GET` | `/uploads` | master or **read-only key** | List every upload (any status) from MongoDB: filter, search, sort, page |
-| `POST` | `/videos/{id}/link` | **master key** | Signed 5-minute download/play link for one video |
-| `GET` / `POST` | `/videos/{id}/thumbnail` | `GET`: master or read-only · `POST`: **master key** | Fetch the JPEG thumbnail / cut it again (`?at=seconds`) |
-| `PATCH` | `/videos/{id}` | **master key** | Rename the display title |
-| `DELETE` | `/videos/{id}` | **master key** | Delete a finished video and its thumbnail |
-| `POST` | `/videos/{id}/whatsapp` | **master key** | Send a finished video to a WhatsApp number `{"to", "caption"?, "as_document"?}` |
-| `GET` | `/whatsapp/status` | master or **read-only key** | `{enabled, state, connected, account}` of the WhatsApp link |
-| `GET` | `/v1/front-end/upload` | none (page only) | Browser upload page; asks for the API key |
-| `GET` | `/v1/front-end/dashboard` | none (page only) | Management dashboard; asks for the API key |
+| `GET` | `/health` and `/api/v1/health` | none (minimal body) | Liveness; the full body (free space, `auth_required`, ffmpeg, catalogue, WhatsApp) needs a valid master or read-only key |
+| `POST` | `/api/v1/uploads` | **master key** | Start an upload, returns `upload_id` and `upload_token` |
+| `GET` | `/api/v1/uploads/{id}` | master or token | Progress (how many bytes the server has) |
+| `PATCH` | `/api/v1/uploads/{id}` | master or token | Send bytes (a chunk or the whole file) |
+| `POST` | `/api/v1/uploads/{id}/complete` | master or token | Verify and finalize |
+| `DELETE` | `/api/v1/uploads/{id}` | master or token | Abort and delete the partial file |
+| `GET` | `/api/v1/videos` | master or **read-only key** | List finished files |
+| `GET` | `/api/v1/videos/{id}` | master or **read-only key** | Metadata of one finished video (size, type, name) |
+| `POST` | `/api/v1/videos/from-link` | **master key** | Download a video from a TikTok/YouTube/Instagram link (`{"url"}`) → `202` with the job; one at a time, poll the job |
+| `GET` | `/api/v1/videos/from-link` | master or **read-only key** | Recent link downloads (newest first, 20) + `ytdlp_available` |
+| `GET` | `/api/v1/videos/from-link/{id}` | master or **read-only key** | One link download: `status` (`queued`/`downloading`/`ready`/`failed`), `title`, `site`, `duration_seconds`, `size_bytes`, `downloaded_bytes`, `total_bytes`, `percent`, `error`, `upload_id` |
+| `GET` / `HEAD` | `/api/v1/videos/{id}/download` | master, read-only, or a signed link | Stream a finished video (server to server); with `VIDEO_UPLOAD_ACCEL_REDIRECT_PREFIX` set, an empty 200 with `X-Accel-Redirect` instead |
+| `GET` | `/api/v1/uploads` | master or **read-only key** | List every upload (any status) from MongoDB: filter, search, sort, page |
+| `POST` | `/api/v1/videos/{id}/link` | **master key** | Signed 5-minute download/play link for one video |
+| `GET` / `POST` | `/api/v1/videos/{id}/thumbnail` | `GET`: master or read-only · `POST`: **master key** | Fetch the JPEG thumbnail / cut it again (`?at=seconds`) |
+| `PATCH` | `/api/v1/videos/{id}` | **master key** | Rename the display title |
+| `DELETE` | `/api/v1/videos/{id}` | **master key** | Delete a finished video and its thumbnail |
+| `POST` | `/api/v1/videos/{id}/whatsapp` | **master key** | Send a finished video to a WhatsApp number `{"to", "caption"?, "as_document"?}` |
+| `GET` | `/api/v1/whatsapp/status` | master or **read-only key** | `{enabled, state, connected, account}` of the WhatsApp link |
+| `GET` | `/upload` | none (page only) | Browser upload page; asks for the API key |
+| `GET` | `/dashboard` | none (page only) | Management dashboard; asks for the API key |
 
 After 10 failed authentications from one IP in 5 minutes (bad API key, bad upload token or bad signed link), the server answers `429` with a `Retry-After` for 5 minutes, even for a valid key while the block lasts.
 
 ### Catalogue, thumbnails and dashboard (MongoDB + ffmpeg)
 
-Set `VIDEO_UPLOAD_MONGO_URI` (for example `mongodb://127.0.0.1:27017`) and every upload gets one document in the `video_upload.videos` collection (`VIDEO_UPLOAD_MONGO_DB`, `VIDEO_UPLOAD_MONGO_COLLECTION`). The disk stays the source of truth for uploading and downloading; MongoDB is a queryable copy, and **a MongoDB outage never fails or slows an upload**: writes pause for 30 s and a background sync repairs the catalogue when it answers again. Without a URI, `GET /uploads` and `PATCH /videos/{id}` answer `503 MongoDB is not configured`; everything else works.
+Set `VIDEO_UPLOAD_MONGO_URI` (for example `mongodb://127.0.0.1:27017`) and every upload gets one document in the `video_upload.videos` collection (`VIDEO_UPLOAD_MONGO_DB`, `VIDEO_UPLOAD_MONGO_COLLECTION`). The disk stays the source of truth for uploading and downloading; MongoDB is a queryable copy, and **a MongoDB outage never fails or slows an upload**: writes pause for 30 s and a background sync repairs the catalogue when it answers again. Without a URI, `GET /api/v1/uploads` and `PATCH /api/v1/videos/{id}` answer `503 MongoDB is not configured`; everything else works.
 
 Document fields: `upload_id` (also `_id`), `filename`, `title` (editable), `size`, `status`, `created_at`, `updated_at`, `completed_at`, `stored_as`, `sha256`, `content_type`, `duration_seconds`, `width`, `height`, `video_codec`, `bit_rate`, `thumbnail_status`, `error`, `deleted_at`.
 
@@ -80,7 +82,7 @@ Document fields: `upload_id` (also `_id`), `filename`, `title` (editable), `size
 
 On start-up the server compares the disk with MongoDB: videos uploaded before MongoDB was added are imported (and get thumbnails), and uploads that disappeared are marked `expired`. Your edited titles are never overwritten.
 
-**`GET /uploads`** (master key). Query: `status`, `q` (case-insensitive text in name/title; regex characters are literal), `sort` (`created_at` default, `updated_at`, `completed_at`, `size`, `filename`, `duration_seconds`), `order` (`desc` default / `asc`), `limit` (1–200, default 50), `skip`, `include_deleted`. Deleted videos are hidden unless `status=deleted` or `include_deleted=true`.
+**`GET /api/v1/uploads`** (master key). Query: `status`, `q` (case-insensitive text in name/title; regex characters are literal), `sort` (`created_at` default, `updated_at`, `completed_at`, `size`, `filename`, `duration_seconds`), `order` (`desc` default / `asc`), `limit` (1–200, default 50), `skip`, `include_deleted`. Deleted videos are hidden unless `status=deleted` or `include_deleted=true`.
 
 ```json
 {
@@ -99,54 +101,54 @@ On start-up the server compares the disk with MongoDB: videos uploaded before Mo
 ```
 `offset` and `progress` of an in-progress upload are read live from the disk, so they are never stale.
 
-**Thumbnails.** After an upload completes the server runs `ffprobe` (duration, size, codec) and `ffmpeg` (one JPEG, 480 px wide by default, taken 10% into the video, at most 10 s in) in the background, a couple at a time. Files are stored in `data/thumbnails/<upload_id>.jpg`. `GET /videos/{id}/thumbnail` returns it (`404` if none). `POST /videos/{id}/thumbnail?at=12.5` cuts it again from another moment (a time past the end falls back to the first frame). Install ffmpeg (`apt install ffmpeg`, `brew install ffmpeg`) or point `VIDEO_UPLOAD_FFMPEG` / `VIDEO_UPLOAD_FFPROBE` at the programs; `VIDEO_UPLOAD_THUMBNAIL_WIDTH` sets the width.
+**Thumbnails.** After an upload completes the server runs `ffprobe` (duration, size, codec) and `ffmpeg` (one JPEG, 480 px wide by default, taken 10% into the video, at most 10 s in) in the background, a couple at a time. Files are stored in `data/thumbnails/<upload_id>.jpg`. `GET /api/v1/videos/{id}/thumbnail` returns it (`404` if none). `POST /api/v1/videos/{id}/thumbnail?at=12.5` cuts it again from another moment (a time past the end falls back to the first frame). Install ffmpeg (`apt install ffmpeg`, `brew install ffmpeg`) or point `VIDEO_UPLOAD_FFMPEG` / `VIDEO_UPLOAD_FFPROBE` at the programs; `VIDEO_UPLOAD_THUMBNAIL_WIDTH` sets the width.
 
-**Signed links.** A browser cannot put the master key in a `<video>` or download link without exposing it. `POST /videos/{id}/link` returns `{"url": "/videos/{id}/download?exp=…&sig=…", "expires_in": 300}`: valid for that one video, for five minutes, on the download route only (add `&disposition=inline` to play it). The dashboard uses this for **Play** and **Download**; Range requests work, so seeking works.
+**Signed links.** A browser cannot put the master key in a `<video>` or download link without exposing it. `POST /api/v1/videos/{id}/link` returns `{"url": "/videos/{id}/download?exp=…&sig=…", "expires_in": 300}`: valid for that one video, for five minutes, on the download route only (add `&disposition=inline` to play it). The dashboard uses this for **Play** and **Download**; Range requests work, so seeking works.
 
-**`PATCH /videos/{id}`** `{"title": "..."}` renames the display title only. **`DELETE /videos/{id}`** removes the file, its registry entry and its thumbnail (`204`, `404` if unknown); only a plain file name inside `videos/` is ever deleted.
+**`PATCH /api/v1/videos/{id}`** `{"title": "..."}` renames the display title only. **`DELETE /api/v1/videos/{id}`** removes the file, its registry entry and its thumbnail (`204`, `404` if unknown); only a plain file name inside `videos/` is ever deleted.
 
 ### Download from a link (TikTok / YouTube / Instagram)
 
-`POST /videos/from-link` (master key), body `{"url": "https://www.tiktok.com/@.../video/..."}`. The server validates the URL (must be public http(s); localhost and private addresses are refused), then downloads it in the background with the `yt-dlp` program and registers it exactly like a finished upload — thumbnail, catalogue entry, WhatsApp pre-warm — so it can be sent from the Dispatcher like any other video. It takes the best version up to 1080p as MP4; videos over `VIDEO_UPLOAD_WHATSAPP_MAX_MB` (default 2000) are refused, and so are playlists/channels (one video per link). Returns `202` at once: `{"id", "url", "status": "queued", ...}`. Poll `GET /videos/from-link/{id}` (master or read-only key) for `status` (`queued`/`downloading`/`ready`/`failed`), live `downloaded_bytes`/`total_bytes`/`percent`, and `upload_id` when it is ready; `error` explains a failure. `GET /videos/from-link` lists the 20 newest jobs and `ytdlp_available`. Downloads run one at a time; a second link waits in `queued`. Jobs are in memory only — a restart abandons a download in progress. `422` for a bad link, `503` when yt-dlp is not installed (`brew install yt-dlp`, or `pip install yt-dlp`; `VIDEO_UPLOAD_YTDLP` points at the program when it is not on PATH). Only download videos you have the right to use.
+`POST /api/v1/videos/from-link` (master key), body `{"url": "https://www.tiktok.com/@.../video/..."}`. The server validates the URL (must be public http(s); localhost and private addresses are refused), then downloads it in the background with the `yt-dlp` program and registers it exactly like a finished upload — thumbnail, catalogue entry, WhatsApp pre-warm — so it can be sent from the Dispatcher like any other video. It takes the best version up to 1080p as MP4; videos over `VIDEO_UPLOAD_WHATSAPP_MAX_MB` (default 2000) are refused, and so are playlists/channels (one video per link). Returns `202` at once: `{"id", "url", "status": "queued", ...}`. Poll `GET /api/v1/videos/from-link/{id}` (master or read-only key) for `status` (`queued`/`downloading`/`ready`/`failed`), live `downloaded_bytes`/`total_bytes`/`percent`, and `upload_id` when it is ready; `error` explains a failure. `GET /api/v1/videos/from-link` lists the 20 newest jobs and `ytdlp_available`. Downloads run one at a time; a second link waits in `queued`. Jobs are in memory only — a restart abandons a download in progress. `422` for a bad link, `503` when yt-dlp is not installed (`brew install yt-dlp`, or `pip install yt-dlp`; `VIDEO_UPLOAD_YTDLP` points at the program when it is not on PATH). Only download videos you have the right to use.
 
-**Dashboard: `/v1/front-end/dashboard`.** Open it from any device on the network and enter the API key (the master key: use it for yourself or trusted staff). It shows total stored size and counts, a card per upload with thumbnail, duration, resolution, size and status, a live progress bar for uploads in progress (auto-refresh every 2.5 s while anything is uploading), search, status filter, sorting, paging, and per video: Play, Download, Rename, new Thumbnail from a chosen second, and Delete (with confirmation). Buttons are icons (v27) — hover any button to see its label; counts that used to sit in a label ("Retry failed (3)") are badges on the icon. English and Arabic (right-to-left).
+**Dashboard: `/dashboard`.** Open it from any device on the network and enter the API key (the master key: use it for yourself or trusted staff). It shows total stored size and counts, a card per upload with thumbnail, duration, resolution, size and status, a live progress bar for uploads in progress (auto-refresh every 2.5 s while anything is uploading), search, status filter, sorting, paging, and per video: Play, Download, Rename, new Thumbnail from a chosen second, and Delete (with confirmation). Buttons are icons (v27) — hover any button to see its label; counts that used to sit in a label ("Retry failed (3)") are badges on the icon. English and Arabic (right-to-left).
 
 ### WhatsApp sending (WAHA or Neonize)
 
-Setup, login in the terminal and limits are in `README.md` ("Sending videos on WhatsApp"). Enable with `VIDEO_UPLOAD_WHATSAPP=1` and `VIDEO_UPLOAD_WAHA_URL=http://localhost:3000` (+ `VIDEO_UPLOAD_WAHA_API_KEY`) to send through a WAHA Docker container, or without `WAHA_URL` to use Neonize. The QR code is shown on the setup page `/v1/front-end/whatsapp` (new in v27): scan it there, press the link button to start a login, or disconnect a linked phone. The page re-fetches the code every 5 s (a WhatsApp QR lives ~20 s), and the server draws the freshest code the login watcher saw, so it appears within a second of pressing Connect. The server also watches the WAHA session in the background (v27.3): a scan done any other way, or a session that appears after a WAHA restart, is noticed within seconds and the page flips to Connected by itself. The server log no longer prints the code (v27.1); `python -m app.whatsapp login` still shows it in the terminal. `GET /whatsapp/status` includes `"backend"`.
+Setup, login in the terminal and limits are in `README.md` ("Sending videos on WhatsApp"). Enable with `VIDEO_UPLOAD_WHATSAPP=1` and `VIDEO_UPLOAD_WAHA_URL=http://localhost:3000` (+ `VIDEO_UPLOAD_WAHA_API_KEY`) to send through a WAHA Docker container, or without `WAHA_URL` to use Neonize. The QR code is shown on the setup page `/whatsapp` (new in v27): scan it there, press the link button to start a login, or disconnect a linked phone. The page re-fetches the code every 5 s (a WhatsApp QR lives ~20 s), and the server draws the freshest code the login watcher saw, so it appears within a second of pressing Connect. The server also watches the WAHA session in the background (v27.3): a scan done any other way, or a session that appears after a WAHA restart, is noticed within seconds and the page flips to Connected by itself. The server log no longer prints the code (v27.1); `python -m app.whatsapp login` still shows it in the terminal. `GET /api/v1/whatsapp/status` includes `"backend"`.
 
-`GET /whatsapp/qr` (master key) returns the current login QR as a PNG (`Cache-Control: no-store`): `404` when no code is waiting, `409` when already connected, `503` when WhatsApp is disabled. With WAHA the PNG comes from WAHA's `/api/{session}/auth/qr`; with Neonize it is drawn (with `segno`) from the pairing string the backend reports. `POST /whatsapp/connect` (master key) starts a login in the background and returns `202` (`{"status": "connecting"}` if one is already running, `409` when already connected). `POST /whatsapp/logout` (master key) unlinks the phone and returns the new state.
+`GET /api/v1/whatsapp/qr` (master key) returns the current login QR as a PNG (`Cache-Control: no-store`): `404` when no code is waiting, `409` when already connected, `503` when WhatsApp is disabled. With WAHA the PNG comes from WAHA's `/api/{session}/auth/qr`; with Neonize it is drawn (with `segno`) from the pairing string the backend reports. `POST /api/v1/whatsapp/connect` (master key) starts a login in the background and returns `202` (`{"status": "connecting"}` if one is already running, `409` when already connected). `POST /api/v1/whatsapp/logout` (master key) unlinks the phone and returns the new state.
 
-`POST /videos/{id}/whatsapp` (master key), body `{"to": "+966501234567", "caption": "optional, up to 1024 characters", "as_document": null}`. `as_document` forces a document (`true`) or a playable video (`false`); left out, videos over the video cap are resized to fit instead of being sent as documents (a forced document is never resized). The WhatsApp-ready copy is built in the background as soon as the upload completes (`VIDEO_UPLOAD_WHATSAPP_PREWARM=1`, the default), so a send starts with the conversion already done; the link WAHA gets for a video is valid for 10 minutes when that copy is ready, or long enough to cover the conversion when it is not. Success: `{"upload_id", "message_id", "to": "…4567", "sent_as": "video"|"document", "size"}`; the `last_whatsapp` field of the catalogue document records when and to which (masked) number.
+`POST /api/v1/videos/{id}/whatsapp` (master key), body `{"to": "+966501234567", "caption": "optional, up to 1024 characters", "as_document": null}`. `as_document` forces a document (`true`) or a playable video (`false`); left out, videos over the video cap are resized to fit instead of being sent as documents (a forced document is never resized). The WhatsApp-ready copy is built in the background as soon as the upload completes (`VIDEO_UPLOAD_WHATSAPP_PREWARM=1`, the default), so a send starts with the conversion already done; the link WAHA gets for a video is valid for 10 minutes when that copy is ready, or long enough to cover the conversion when it is not. Success: `{"upload_id", "message_id", "to": "…4567", "sent_as": "video"|"document", "size"}`; the `last_whatsapp` field of the catalogue document records when and to which (masked) number.
 
 #### Text messages and groups (new in v29)
 
-`POST /whatsapp/send-text` (master key) sends a plain text message **at once** — it is not queued. Body `{"to": "+966501234567", "text": "…"}`; `text` is at most 20000 characters (longer is a `422`). `to` accepts three forms:
+`POST /api/v1/whatsapp/send-text` (master key) sends a plain text message **at once** — it is not queued. Body `{"to": "+966501234567", "text": "…"}`; `text` is at most 20000 characters (longer is a `422`). `to` accepts three forms:
 
 | `to` | What it is | How it is sent |
 |---|---|---|
-| `+966501234567`, `0501234567`, `966501234567@c.us` | A phone number (optional `@c.us` suffix) | Normalized with `VIDEO_UPLOAD_WHATSAPP_COUNTRY_CODE`, exactly like `/whatsapp/send`, then sent to `…@c.us`. The number is checked against WhatsApp first (`422` if it is not on WhatsApp) |
+| `+966501234567`, `0501234567`, `966501234567@c.us` | A phone number (optional `@c.us` suffix) | Normalized with `VIDEO_UPLOAD_WHATSAPP_COUNTRY_CODE`, exactly like `/api/v1/whatsapp/send`, then sent to `…@c.us`. The number is checked against WhatsApp first (`422` if it is not on WhatsApp) |
 | `120363012345678@g.us` (dashed `120363…-123…@g.us` also allowed) | A group id | Passed through as the `chatId` unchanged |
 | `123456789012345@lid` | A LID (how WAHA's NOWEB engine addresses DMs) | Passed through as the `chatId` unchanged; there is no LID-to-phone lookup |
 
 Success: `{"message_id", "to"}` — the phone number is masked (`…4567`), a group id or LID is returned as-is. Errors: `400` bad number or empty text, `422` number not on WhatsApp, `502` the send failed (a 5xx from WAHA means the text may or may not have arrived: check WhatsApp, it is not retried automatically), `503` WhatsApp not connected. Both backends send text (WAHA via `POST /api/sendText`, Neonize via `send_message`).
 
-`GET /whatsapp/groups` (read-only key) lists the groups this account is in: `{"groups": [{"id": "120363…@g.us", "name": "…"}]}`. WAHA reads them from `GET /api/{session}/groups` (a bare array, or a `{"groups": [...]}` wrapper; the name comes from `name`, falling back to `subject`); Neonize lists its joined groups. `503` when WhatsApp is not connected.
+`GET /api/v1/whatsapp/groups` (read-only key) lists the groups this account is in: `{"groups": [{"id": "120363…@g.us", "name": "…"}]}`. WAHA reads them from `GET /api/{session}/groups` (a bare array, or a `{"groups": [...]}` wrapper; the name comes from `name`, falling back to `subject`); Neonize lists its joined groups. `503` when WhatsApp is not connected.
 
 | Status | Meaning |
 |---|---|
 | `400` | The number is not valid; write it with the country code |
 | `404` | Unknown video |
-| `413` | Larger than `VIDEO_UPLOAD_WHATSAPP_MAX_MB` (default 2000; videos over 180 MB go as a document); use `GET /videos/{id}/download` instead |
+| `413` | Larger than `VIDEO_UPLOAD_WHATSAPP_MAX_MB` (default 2000; videos over 180 MB go as a document); use `GET /api/v1/videos/{id}/download` instead |
 | `422` | The number is not on WhatsApp; nothing was sent |
 | `502` | Sending failed part-way. The video may or may not have arrived: check before sending again. It is **not** retried automatically. (Also returned, with "Nothing was sent", if the number lookup failed or WAHA refused the request) |
 | `503` | WhatsApp is disabled, not logged in, or not connected |
 
-`GET /health` and `GET /uploads` include `"whatsapp"`: `disabled`, `connecting`, `waiting_for_scan`, `connected`, `disconnected`, `logged_out` or `error`.
+`GET /health` and `GET /api/v1/uploads` include `"whatsapp"`: `disabled`, `connecting`, `waiting_for_scan`, `connected`, `disconnected`, `logged_out` or `error`.
 
 #### Queue: many videos, many numbers, one request
 
-`POST /whatsapp/send` (master key) puts sends in a queue and returns `202` at once. Background workers send them in parallel — different numbers at once, one person's videos in order — with a pause between sends. Nothing is sent inside the request. `VIDEO_UPLOAD_WHATSAPP_WORKERS` (default 5 on WAHA, 1 on Neonize, max 10) sets how many run at once. `VIDEO_UPLOAD_WHATSAPP_PARALLEL_SAME_NUMBER=1` also sends several videos to the same number at once (they may arrive in any order). A finished job carries `timings` (seconds per stage: check / convert / send).
+`POST /api/v1/whatsapp/send` (master key) puts sends in a queue and returns `202` at once. Background workers send them in parallel — different numbers at once, one person's videos in order — with a pause between sends. Nothing is sent inside the request. `VIDEO_UPLOAD_WHATSAPP_WORKERS` (default 5 on WAHA, 1 on Neonize, max 10) sets how many run at once. `VIDEO_UPLOAD_WHATSAPP_PARALLEL_SAME_NUMBER=1` also sends several videos to the same number at once (they may arrive in any order). A finished job carries `timings` (seconds per stage: check / convert / send).
 
 ```json
 {"to": ["+966501234567", "0551112222"], "video_ids": ["<id1>", "<id2>"], "caption": "Villas", "as_document": null}
@@ -156,25 +158,25 @@ Success: `{"message_id", "to"}` — the phone number is masked (`…4567`), a gr
 
 | Route | What it does |
 |---|---|
-| `GET /whatsapp/queue?status=&batch_id=&limit=` | `{counts, paused, user_paused, workers, whatsapp, jobs}`, newest first; `position` on waiting jobs (1 = next) |
-| `GET /whatsapp/jobs/{id}` | One job |
-| `POST /whatsapp/jobs/{id}/cancel` | Cancel a *waiting* job (`409` if it is sending or finished) |
-| `POST /whatsapp/jobs/{id}/retry` | Queue a `failed`, `unconfirmed` or `cancelled` job again (`409` otherwise) |
-| `POST /whatsapp/queue/cancel` `{"batch_id": "..."}` | Cancel every waiting job (optionally one batch) |
-| `POST /whatsapp/queue/retry-failed` | Re-queue every `failed` job at once (`unconfirmed` is never included) |
-| `POST /whatsapp/queue/pause` `{"paused": true/false}` | Pause the queue (sends in progress finish) or resume it |
+| `GET /api/v1/whatsapp/queue?status=&batch_id=&limit=` | `{counts, paused, user_paused, workers, whatsapp, jobs}`, newest first; `position` on waiting jobs (1 = next) |
+| `GET /api/v1/whatsapp/jobs/{id}` | One job |
+| `POST /api/v1/whatsapp/jobs/{id}/cancel` | Cancel a *waiting* job (`409` if it is sending or finished) |
+| `POST /api/v1/whatsapp/jobs/{id}/retry` | Queue a `failed`, `unconfirmed` or `cancelled` job again (`409` otherwise) |
+| `POST /api/v1/whatsapp/queue/cancel` `{"batch_id": "..."}` | Cancel every waiting job (optionally one batch) |
+| `POST /api/v1/whatsapp/queue/retry-failed` | Re-queue every `failed` job at once (`unconfirmed` is never included) |
+| `POST /api/v1/whatsapp/queue/pause` `{"paused": true/false}` | Pause the queue (sends in progress finish) or resume it |
 
 Job `status`: `queued`, `sending`, `sent`, `failed` (nothing was sent; `error` says why), `unconfirmed` (broke part-way or the server stopped: it **may** have arrived and is **never** retried automatically; check WhatsApp, then retry), `cancelled`. Numbers are masked in every response. While WhatsApp is disconnected, jobs wait and `paused` is `true`.
 
-### Browser upload page: `/v1/front-end/upload`
+### Browser upload page: `/upload`
 
-Open `http://<upload-server-ip>:8000/v1/front-end/upload` in a browser. Enter the API key, choose or drag in one or more videos, press the play button to start uploading. Up to *Files at once* (default 3) upload in parallel; each file has its own progress row, and the strip shows overall progress, speed and time left. A failed file does not stop the others (the retry button). It resumes each file if you add it again after a drop or reload, and the trash button deletes the partial uploads. Buttons are icons (v27) — hover any button to see its label. The checksum is calculated in a background worker while uploading and sent to `/complete`, so uploads start immediately. English and Arabic (right-to-left) are built in.
+Open `http://<upload-server-ip>:8000/upload` in a browser. Enter the API key, choose or drag in one or more videos, press the play button to start uploading. Up to *Files at once* (default 3) upload in parallel; each file has its own progress row, and the strip shows overall progress, speed and time left. A failed file does not stop the others (the retry button). It resumes each file if you add it again after a drop or reload, and the trash button deletes the partial uploads. Buttons are icons (v27) — hover any button to see its label. The checksum is calculated in a background worker while uploading and sent to `/complete`, so uploads start immediately. English and Arabic (right-to-left) are built in.
 
 The page is served without a key and contains no secrets, but the key you type is the **master key**, so use it yourself or for trusted staff. Your end users should go through the main server flow below, where they only ever receive a token for one upload. `GET /health` returns `auth_required` to a caller with a valid key; without one it answers only `{"status": "ok"}`, and the page then defaults to asking for a key.
 
-### `POST /uploads` (master key)
+### `POST /api/v1/uploads` (master key)
 
-Body (JSON): `filename` (string), `size` (integer bytes), `sha256` (optional: hex SHA-256 of the whole file). You may declare the hash here or send it later in the body of `POST /uploads/{id}/complete`; sending it late lets a client hash the file while uploading. Either way the server hashes the bytes as they arrive and returns its own `sha256` in the complete response.
+Body (JSON): `filename` (string), `size` (integer bytes), `sha256` (optional: hex SHA-256 of the whole file). You may declare the hash here or send it later in the body of `POST /api/v1/uploads/{id}/complete`; sending it late lets a client hash the file while uploading. Either way the server hashes the bytes as they arrive and returns its own `sha256` in the complete response.
 
 Response `201`:
 ```json
@@ -190,7 +192,7 @@ Response `201`:
 ```
 Errors: `401` bad master key, `413` file over the size limit, `415` extension not allowed, `422` invalid body, `507` not enough disk space.
 
-### `GET /uploads/{id}` (master or token)
+### `GET /api/v1/uploads/{id}` (master or token)
 
 ```json
 { "upload_id": "7c8b…", "filename": "movie.mp4", "size": 314572824,
@@ -200,7 +202,7 @@ Errors: `401` bad master key, `413` file over the size limit, `415` extension no
 - `busy: true`: a write is still finishing (for example after a dropped connection). Wait a moment and ask again.
 - When finished: `status` is `"complete"` and `stored_as` holds the final file name.
 
-### `PATCH /uploads/{id}` (master or token)
+### `PATCH /api/v1/uploads/{id}` (master or token)
 
 - Header `Upload-Offset: <n>` (required) must equal the server's current offset.
 - Body: the raw bytes (not multipart, not JSON). Send the whole file or chunks of 4–16 MiB.
@@ -210,21 +212,21 @@ Response `200`: `{"upload_id": "...", "offset": 8388608, "size": 314572824, "com
 | Status | Meaning | What to do |
 |---|---|---|
 | `409` + `detail.offset` | Wrong `Upload-Offset` | Continue from the returned offset |
-| `409` (text detail) | Another request is writing, or the upload is already complete | Ask `GET /uploads/{id}`, then continue or complete |
+| `409` (text detail) | Another request is writing, or the upload is already complete | Ask `GET /api/v1/uploads/{id}`, then continue or complete |
 | `413` | Body larger than the remaining declared size | Fix the chunk length |
 | `415` | Content is not a valid video for this extension. **Upload is deleted** | Start a new upload with a correct file |
 | `401` | Missing or wrong credential | Check the token |
 
-### `POST /uploads/{id}/complete` (master or token)
+### `POST /api/v1/uploads/{id}/complete` (master or token)
 
 Optional JSON body `{"sha256": "<hex>"}` (use it if you did not declare the hash at create). Verifies size, SHA-256 and the file's format, then moves the file into place. The server hashes while receiving, so this is normally near-instant; use a generous timeout anyway. Safe to call twice.
 
 Response `200`: `{"upload_id": "...", "status": "complete", "stored_as": "movie-7c8b99fe.mp4", ...}`.
 Errors: `409` not all bytes received; `422` hash mismatch or invalid video (**upload is deleted**, start over).
 
-### `DELETE /uploads/{id}` and `GET /videos`
+### `DELETE /api/v1/uploads/{id}` and `GET /api/v1/videos`
 
-`DELETE` returns `204` and removes the partial file. `GET /videos` (master key) returns `[{"name", "size", "modified"}]`.
+`DELETE` returns `204` and removes the partial file. `GET /api/v1/videos` (master key) returns `[{"name", "size", "modified"}]`.
 
 ### Download a finished video (server to server)
 
@@ -232,8 +234,8 @@ For your **main server** only. It needs the master key or the read-only key; an 
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` / `HEAD` | `/videos/{upload_id}/download` | Stream the file, or just its headers |
-| `GET` | `/videos/{upload_id}` | JSON: `filename`, `size`, `content_type`, `sha256`, `completed_at`. Use it to check a size limit without streaming |
+| `GET` / `HEAD` | `/api/v1/videos/{upload_id}/download` | Stream the file, or just its headers |
+| `GET` | `/api/v1/videos/{upload_id}` | JSON: `filename`, `size`, `content_type`, `sha256`, `completed_at`. Use it to check a size limit without streaming |
 
 **The reference is the `upload_id`** returned when the upload was created and completed. Save it with your record. The server treats it only as a lookup key: it must be exactly 32 lowercase hex characters and have an entry in the registry (`registry/<id>.json`, written when an upload completes and never swept). The file name comes from that entry, never from the request, and is opened only if it is a plain file directly inside `videos/` (symlinks, directories and names containing a path separator are refused) whose size still equals the size verified at upload. A file that was copied into `videos/` by hand has no registry entry and cannot be downloaded.
 
@@ -267,14 +269,14 @@ return new Response(upstream.body, {                       // body is a stream, 
 });
 ```
 
-**Size limits.** Downloads have no size limit. `VIDEO_UPLOAD_MAX_UPLOAD_GB` limits uploads only. Any WhatsApp limit is applied by the main server; read the size with `GET /videos/{id}` first.
+**Size limits.** Downloads have no size limit. `VIDEO_UPLOAD_MAX_UPLOAD_GB` limits uploads only. Any WhatsApp limit is applied by the main server; read the size with `GET /api/v1/videos/{id}` first.
 
 **Deploying this version**
 1. Deploy the new code and restart. Keep a single Uvicorn worker.
 2. On first start the server creates `registry/` and registers uploads that completed under the previous version if their staging record still exists (staging records are removed 24 hours after completion). It logs a warning listing any file in `videos/` that is not registered; those cannot be downloaded.
 3. Keep `registry/` on the same persistent volume as `videos/` and back them up together. Without its registry entry a video returns `404`.
 4. Behind nginx or another proxy, for these routes set `proxy_buffering off;` and a long `proxy_read_timeout`, and do not cache. Keep the upload server reachable only from your main server and your upload clients.
-5. Check: `curl -I -H "X-API-Key: $KEY" http://<server>:8000/videos/<upload_id>/download` returns `200` with the right `Content-Length`.
+5. Check: `curl -I -H "X-API-Key: $KEY" http://<server>:8000/api/v1/videos/<upload_id>/download` returns `200` with the right `Content-Length`.
 
 New environment variables in this version: see the configuration table in `README.md` (`VIDEO_UPLOAD_HOST`, `VIDEO_UPLOAD_ALLOW_NO_AUTH`, `VIDEO_UPLOAD_LINK_SECRET`, `VIDEO_UPLOAD_READONLY_KEY`, `VIDEO_UPLOAD_DISABLE_DOCS`, `VIDEO_UPLOAD_WHATSAPP_PREWARM`, `VIDEO_UPLOAD_FFMPEG_ENCODER`, `VIDEO_UPLOAD_WHATSAPP_TARGET_HEIGHT`, `VIDEO_UPLOAD_WHATSAPP_CRF`, `VIDEO_UPLOAD_WHATSAPP_BATCH_MAX`, `VIDEO_UPLOAD_ACCEL_REDIRECT_PREFIX`, `VIDEO_UPLOAD_YTDLP`; `VIDEO_UPLOAD_VERIFY_FFPROBE` now defaults to `1`).
 
@@ -286,8 +288,8 @@ Two endpoints on your own application. The paths are yours to choose; the projec
 
 | Your route | What it does |
 |---|---|
-| `POST /api/videos/uploads` | Authenticate the user and apply your rules. Call `POST /uploads` on the upload server with the master key. Save `upload_id` with the user. Return `upload_id`, `upload_token`, `upload_url` (public address of the upload server plus `/uploads/{id}`) and `chunk_size` to the client. |
-| `POST /api/videos/uploads/{id}/confirm` | Check the upload belongs to this user. Call `GET /uploads/{id}` with the master key and require `status == "complete"`. Save `stored_as` against your own record (property, listing, and so on). |
+| `POST /api/videos/uploads` | Authenticate the user and apply your rules. Call `POST /api/v1/uploads` on the upload server with the master key. Save `upload_id` with the user. Return `upload_id`, `upload_token`, `upload_url` (public address of the upload server plus `/api/v1/uploads/{id}`) and `chunk_size` to the client. |
+| `POST /api/videos/uploads/{id}/confirm` | Check the upload belongs to this user. Call `GET /api/v1/uploads/{id}` with the master key and require `status == "complete"`. Save `stored_as` against your own record (property, listing, and so on). |
 
 Pass the upload server's `413`, `415` and `507` errors on to the user. Treat an upload-server `401` as **your** misconfiguration (wrong master key) and return `502`, not `401`.
 
@@ -449,17 +451,17 @@ async function uploadVideo(file, sha256Promise) {   // start hashing first, awai
 |---|---|---|
 | 200 / 201 / 204 | all | OK / created / aborted |
 | 401 | upload server | Missing or wrong master key or upload token (also: token used on another upload, or token used on a master-only route) |
-| 404 | `/uploads/{id}` (master key) | Unknown or expired upload |
+| 404 | `/api/v1/uploads/{id}` (master key) | Unknown or expired upload |
 | 409 | `PATCH`, `/complete`, `DELETE` | Wrong offset, write in progress, incomplete, or already complete |
 | 413 | `POST`, `PATCH` | Too large |
 | 415 | `POST`, `PATCH` | Extension not allowed, or content is not a matching video |
 | 422 | all | Invalid request, or hash or format check failed at `/complete` |
 | 502 | main server | Main server cannot reach, or is not authorised on, the upload server |
-| 507 | `POST /uploads` | Not enough free disk space |
+| 507 | `POST /api/v1/uploads` | Not enough free disk space |
 
 An unknown upload id used with a **token** returns `401`, not `404`, so a token holder cannot probe which ids exist.
 
 
 ### Progress of a send
 
-While a job has `status: "sending"`, `GET /whatsapp/queue` and `GET /whatsapp/jobs/{id}` include `progress: {"stage": "uploading", "fraction": 0.42}`. Stages: `starting`, `checking`, `converting`, `uploading`, `fetching` (WAHA downloads the file itself), `sending`, `done`. `fraction` is `null` when a stage has no byte count. Videos over 180 MB (`VIDEO_UPLOAD_WHATSAPP_VIDEO_MAX_MB`) are sent as a document.
+While a job has `status: "sending"`, `GET /api/v1/whatsapp/queue` and `GET /api/v1/whatsapp/jobs/{id}` include `progress: {"stage": "uploading", "fraction": 0.42}`. Stages: `starting`, `checking`, `converting`, `uploading`, `fetching` (WAHA downloads the file itself), `sending`, `done`. `fraction` is `null` when a stage has no byte count. Videos over 180 MB (`VIDEO_UPLOAD_WHATSAPP_VIDEO_MAX_MB`) are sent as a document.

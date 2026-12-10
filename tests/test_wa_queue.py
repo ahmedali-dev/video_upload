@@ -119,11 +119,11 @@ def make_client(tmp_path, workers=None, parallel_same_number=False, **backend_kw
 
 
 def post(c, **body):
-    return c.post("/whatsapp/send", headers=MASTER, json=body)
+    return c.post("/api/v1/whatsapp/send", headers=MASTER, json=body)
 
 
 def queue(c, **params):
-    return c.get("/whatsapp/queue", headers=MASTER, params=params).json()
+    return c.get("/api/v1/whatsapp/queue", headers=MASTER, params=params).json()
 
 
 def test_many_videos_in_one_request_are_sent_in_order(tmp_path):
@@ -189,8 +189,8 @@ def test_double_click_does_not_queue_twice(tmp_path):
 
 def test_every_queue_route_needs_the_master_key(tmp_path):
     with make_client(tmp_path)[0] as c:
-        for method, url in [("post", "/whatsapp/send"), ("get", "/whatsapp/queue"), ("get", "/whatsapp/jobs/1"),
-                            ("post", "/whatsapp/jobs/1/cancel"), ("post", "/whatsapp/jobs/1/retry"), ("post", "/whatsapp/queue/cancel")]:
+        for method, url in [("post", "/api/v1/whatsapp/send"), ("get", "/api/v1/whatsapp/queue"), ("get", "/api/v1/whatsapp/jobs/1"),
+                            ("post", "/api/v1/whatsapp/jobs/1/cancel"), ("post", "/api/v1/whatsapp/jobs/1/retry"), ("post", "/api/v1/whatsapp/queue/cancel")]:
             kw = {"json": {}} if method == "post" else {}
             # 401, or 429 once the auth rate limiter has seen 10 failures from this client
             assert getattr(c, method)(url, **kw).status_code in (401, 429), url
@@ -263,7 +263,7 @@ def test_a_send_that_broke_midway_is_unconfirmed_never_retried_and_the_queue_goe
         assert bad["unconfirmed"] is True and "may or may not have arrived" in bad["error"] and bad["attempts"] == 1
         time.sleep(0.3)
         assert n["i"] == 2                                          # the first was NOT retried by itself
-        assert c.post(f"/whatsapp/jobs/{bad['id']}/retry", headers=MASTER).json()["status"] in ("queued", "sending")
+        assert c.post(f"/api/v1/whatsapp/jobs/{bad['id']}/retry", headers=MASTER).json()["status"] in ("queued", "sending")
         # "sending" is fine too: a worker may pick the retried job up before the reply is read
         assert wait_for(lambda: queue(c)["counts"]["sent"] == 2)
 
@@ -274,11 +274,11 @@ def test_cancel_one_or_all_waiting(tmp_path):
         FakeBackend.instances[0]._connected = False
         batch = post(c, to="0501234567", video_ids=ids).json()
         j = batch["jobs"]
-        r = c.post(f"/whatsapp/jobs/{j[0]['id']}/cancel", headers=MASTER)
+        r = c.post(f"/api/v1/whatsapp/jobs/{j[0]['id']}/cancel", headers=MASTER)
         assert r.status_code == 200 and r.json()["status"] == "cancelled"
-        assert c.post(f"/whatsapp/jobs/{j[0]['id']}/cancel", headers=MASTER).status_code == 409
-        assert c.post("/whatsapp/jobs/999/cancel", headers=MASTER).status_code == 404
-        assert c.post("/whatsapp/queue/cancel", headers=MASTER, json={"batch_id": batch["batch_id"]}).json() == {"cancelled": 2}
+        assert c.post(f"/api/v1/whatsapp/jobs/{j[0]['id']}/cancel", headers=MASTER).status_code == 409
+        assert c.post("/api/v1/whatsapp/jobs/999/cancel", headers=MASTER).status_code == 404
+        assert c.post("/api/v1/whatsapp/queue/cancel", headers=MASTER, json={"batch_id": batch["batch_id"]}).json() == {"cancelled": 2}
         assert queue(c)["counts"]["cancelled"] == 3
         FakeBackend.instances[0]._connected = True
         time.sleep(0.3)
@@ -291,10 +291,10 @@ def test_retry_rules_over_the_api(tmp_path):
         post(c, to="0501234567", video_ids=[vid])
         assert wait_for(lambda: queue(c)["counts"]["sent"] == 1)
         jid = queue(c)["jobs"][0]["id"]
-        assert c.post(f"/whatsapp/jobs/{jid}/retry", headers=MASTER).status_code == 409      # already delivered
-        assert c.get(f"/whatsapp/jobs/{jid}", headers=MASTER).json()["status"] == "sent"
-        assert c.get("/whatsapp/jobs/999", headers=MASTER).status_code == 404
-        assert c.get("/whatsapp/queue?status=bogus", headers=MASTER).status_code == 400
+        assert c.post(f"/api/v1/whatsapp/jobs/{jid}/retry", headers=MASTER).status_code == 409      # already delivered
+        assert c.get(f"/api/v1/whatsapp/jobs/{jid}", headers=MASTER).json()["status"] == "sent"
+        assert c.get("/api/v1/whatsapp/jobs/999", headers=MASTER).status_code == 404
+        assert c.get("/api/v1/whatsapp/queue?status=bogus", headers=MASTER).status_code == 400
 
 
 def test_a_video_deleted_while_waiting_fails_that_job_only(tmp_path):
@@ -302,7 +302,7 @@ def test_a_video_deleted_while_waiting_fails_that_job_only(tmp_path):
         a, b = upload(c, name="a.mp4"), upload(c, name="b.mp4")
         FakeBackend.instances[0]._connected = False
         post(c, to="0501234567", video_ids=[a, b])
-        assert c.delete(f"/videos/{a}", headers=MASTER).status_code == 204
+        assert c.delete(f"/api/v1/videos/{a}", headers=MASTER).status_code == 204
         FakeBackend.instances[0]._connected = True
         assert wait_for(lambda: queue(c)["counts"]["sent"] == 1 and queue(c)["counts"]["failed"] == 1)
         failed = queue(c, status="failed")["jobs"][0]
@@ -336,7 +336,7 @@ def test_queue_routes_say_so_when_whatsapp_is_off(tmp_path):
     settings = Settings(data_dir=tmp_path, api_key="secret", min_free_bytes=0)
     with TestClient(create_app(settings, Catalog(mongomock.MongoClient(tz_aware=True)["t"]["v"]))) as c:
         assert post(c, to="0501234567", video_ids=["x"]).status_code == 503
-        assert c.get("/whatsapp/queue", headers=MASTER).status_code == 503
+        assert c.get("/api/v1/whatsapp/queue", headers=MASTER).status_code == 503
 
 
 
@@ -445,7 +445,7 @@ def test_parallel_same_number_sends_to_one_number_at_once(tmp_path):
         assert backend.max_active >= 2                    # several to one number at once
         assert len(backend.sent) == 3
         assert queue(c)["parallel_same_number"] is True
-        assert c.get("/whatsapp/status", headers=MASTER).json()["parallel_same_number"] is True
+        assert c.get("/api/v1/whatsapp/status", headers=MASTER).json()["parallel_same_number"] is True
 
 
 def test_same_recipient_stays_serial_and_in_order_with_parallel_workers(tmp_path):
@@ -460,11 +460,11 @@ def test_same_recipient_stays_serial_and_in_order_with_parallel_workers(tmp_path
 
 def test_queue_reports_workers_and_pause_state(tmp_path):
     with make_client(tmp_path, workers=3)[0] as c:
-        st = c.get("/whatsapp/status", headers=MASTER).json()
+        st = c.get("/api/v1/whatsapp/status", headers=MASTER).json()
         assert st["workers"] == 3 and st["parallel_same_number"] is False
         q = queue(c)
         assert q["workers"] == 3 and q["user_paused"] is False and q["parallel_same_number"] is False
-        r = c.post("/whatsapp/queue/pause", headers=MASTER, json={"paused": True})
+        r = c.post("/api/v1/whatsapp/queue/pause", headers=MASTER, json={"paused": True})
         assert r.status_code == 200 and r.json() == {"paused": True, "workers": 3}
         assert queue(c)["user_paused"] is True
 
@@ -472,11 +472,11 @@ def test_queue_reports_workers_and_pause_state(tmp_path):
 def test_pause_holds_jobs_and_resume_sends_them(tmp_path):
     with make_client(tmp_path)[0] as c:
         vid = upload(c)
-        assert c.post("/whatsapp/queue/pause", headers=MASTER, json={"paused": True}).status_code == 200
+        assert c.post("/api/v1/whatsapp/queue/pause", headers=MASTER, json={"paused": True}).status_code == 200
         post(c, to="0501234567", video_ids=[vid])
         time.sleep(0.5)
         assert queue(c)["counts"]["queued"] == 1 and not FakeBackend.instances[0].sent
-        assert c.post("/whatsapp/queue/pause", headers=MASTER, json={"paused": False}).json()["paused"] is False
+        assert c.post("/api/v1/whatsapp/queue/pause", headers=MASTER, json={"paused": False}).json()["paused"] is False
         assert wait_for(lambda: queue(c)["counts"]["sent"] == 1)
 
 
@@ -485,11 +485,11 @@ def test_retry_failed_bulk_requeues_failed_but_not_unconfirmed(tmp_path):
         a, b = upload(c, name="a.mp4"), upload(c, name="b.mp4")
         post(c, to="0501234567", video_ids=[a, b])
         assert wait_for(lambda: queue(c)["counts"]["failed"] == 2)
-        assert c.post("/whatsapp/queue/pause", headers=MASTER, json={"paused": True}).status_code == 200
-        r = c.post("/whatsapp/queue/retry-failed", headers=MASTER)
+        assert c.post("/api/v1/whatsapp/queue/pause", headers=MASTER, json={"paused": True}).status_code == 200
+        r = c.post("/api/v1/whatsapp/queue/retry-failed", headers=MASTER)
         assert r.status_code == 200 and r.json() == {"retried": 2}
         assert queue(c)["counts"]["queued"] == 2
-        assert c.post("/whatsapp/queue/pause", headers=MASTER, json={"paused": False}).status_code == 200
+        assert c.post("/api/v1/whatsapp/queue/pause", headers=MASTER, json={"paused": False}).status_code == 200
         assert wait_for(lambda: queue(c)["counts"]["failed"] == 2)   # they fail again: nothing was sent
     with make_client(tmp_path / "second")[0] as c:            # a fresh queue: the first client's jobs must not leak in
         a, b = upload(c, name="a.mp4"), upload(c, name="b.mp4")
@@ -504,13 +504,13 @@ def test_retry_failed_bulk_requeues_failed_but_not_unconfirmed(tmp_path):
         backend.send = send
         post(c, to="0501234567", video_ids=[a, b])
         assert wait_for(lambda: queue(c)["counts"]["unconfirmed"] == 1)
-        r = c.post("/whatsapp/queue/retry-failed", headers=MASTER)
+        r = c.post("/api/v1/whatsapp/queue/retry-failed", headers=MASTER)
         assert r.json() == {"retried": 0}                # unconfirmed is never bulk-retried
         assert queue(c)["counts"]["unconfirmed"] == 1
 
 
 def test_pause_and_retry_failed_routes_need_the_master_key(tmp_path):
     with make_client(tmp_path)[0] as c:
-        assert c.post("/whatsapp/queue/pause", json={"paused": True}).status_code == 401
-        assert c.post("/whatsapp/queue/retry-failed").status_code == 401
-        assert c.post("/whatsapp/queue/pause", headers={"X-API-Key": "wrong"}, json={"paused": True}).status_code == 401
+        assert c.post("/api/v1/whatsapp/queue/pause", json={"paused": True}).status_code == 401
+        assert c.post("/api/v1/whatsapp/queue/retry-failed").status_code == 401
+        assert c.post("/api/v1/whatsapp/queue/pause", headers={"X-API-Key": "wrong"}, json={"paused": True}).status_code == 401

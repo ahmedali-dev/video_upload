@@ -4,28 +4,29 @@ Two kinds of credential (when VIDEO_UPLOAD_API_KEY is set):
 
     X-API-Key: <master key>   held by your main server only; may do everything
     X-Upload-Token: <token>   given to one end-user client for ONE upload; works
-                              on /uploads/{id}... for that id and nothing else
+                              on /api/v1/uploads/{id}... for that id and nothing else
 
-Protocol (/health is open; /docs is off unless VIDEO_UPLOAD_DISABLE_DOCS=0):
+Protocol (the API lives under /api/v1 since v40; /health is open;
+/api/v1/docs is off unless VIDEO_UPLOAD_DISABLE_DOCS=0):
 
-    POST   /uploads                 declare filename, size (sha256 optional here) -> upload_id
-    GET    /uploads/{id}            how many bytes does the server have?
-    PATCH  /uploads/{id}            append raw bytes at Upload-Offset
-    POST   /uploads/{id}/complete   verify size + hash + format, move into place
+    POST   /api/v1/uploads                 declare filename, size (sha256 optional here) -> upload_id
+    GET    /api/v1/uploads/{id}            how many bytes does the server have?
+    PATCH  /api/v1/uploads/{id}            append raw bytes at Upload-Offset
+    POST   /api/v1/uploads/{id}/complete   verify size + hash + format, move into place
                                     (body {"sha256": ...} if it was not declared at create)
-    DELETE /uploads/{id}            abort and delete the partial file
-    GET    /videos                  list finished files
-    POST   /videos/from-link        download a video from a TikTok/YouTube/Instagram link (master key)
-    GET    /videos/from-link        recent link downloads, and whether yt-dlp is installed
-    GET    /videos/from-link/{id}   one link download (status, progress, resulting video)
-    GET    /whatsapp/status         connection state (read-only key is enough)
-    GET    /whatsapp/qr             PNG of the QR code to scan to link WhatsApp (master key)
-    POST   /whatsapp/connect        (re)start the login in the background (master key)
-    POST   /whatsapp/logout         unlink this server from the phone (master key)
+    DELETE /api/v1/uploads/{id}            abort and delete the partial file
+    GET    /api/v1/videos                  list finished files
+    POST   /api/v1/videos/from-link        download a video from a TikTok/YouTube/Instagram link (master key)
+    GET    /api/v1/videos/from-link        recent link downloads, and whether yt-dlp is installed
+    GET    /api/v1/videos/from-link/{id}   one link download (status, progress, resulting video)
+    GET    /api/v1/whatsapp/status         connection state (read-only key is enough)
+    GET    /api/v1/whatsapp/qr             PNG of the QR code to scan to link WhatsApp (master key)
+    POST   /api/v1/whatsapp/connect        (re)start the login in the background (master key)
+    POST   /api/v1/whatsapp/logout         unlink this server from the phone (master key)
 
-Management (master key): GET /uploads lists every upload from the MongoDB catalogue (status, size,
-duration, thumbnail...), GET|POST /videos/{id}/thumbnail, PATCH|DELETE /videos/{id}, and the
-dashboard page at /v1/front-end/dashboard.
+Management (master key): GET /api/v1/uploads lists every upload from the MongoDB catalogue (status, size,
+duration, thumbnail...), GET|POST /api/v1/videos/{id}/thumbnail, PATCH|DELETE /api/v1/videos/{id}, and the
+dashboard page at /dashboard.
 """
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ import hmac
 import json
 import logging
 import os
+import random
 import re
 import secrets
 import shutil
@@ -46,17 +48,18 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 from starlette.requests import ClientDisconnect
 
-from . import extracts, link_download, media, storage, validation
+from . import extracts, link_download, media, storage, tiktok_profile, validation
 from .catalog import Catalog, from_epoch, now as utcnow, public as public_doc
 from .cleanup import cleanup_loop, purge_orphaned_copies
-from .config import Settings, load_settings
+from .config import API_PREFIX, Settings, load_settings
 from .logbuffer import LEVELS as LOG_LEVELS, LogRingBuffer
 from .rate_limit import AuthRateLimiter
+from .tiktok_batches import TikTokBatches
 from .wa_queue import SendQueue
 from .whatsapp import WhatsAppError, WhatsAppService, mask, normalize_phone
 
@@ -170,7 +173,7 @@ def require_master_or_link(
     exp: Optional[int] = Query(None, description="Expiry (unix seconds) of a signed download link"),
     sig: Optional[str] = Query(None, description="Signature of a signed download link"),
 ) -> None:
-    """Download access: the master key, the read-only key, or a short-lived signed link made by POST /videos/{id}/link.
+    """Download access: the master key, the read-only key, or a short-lived signed link made by POST /api/v1/videos/{id}/link.
 
     The link is valid for ONE video and a few minutes, and works on the download route only.
     It lets a browser stream or play a video without the master key ever appearing in a URL.
@@ -188,7 +191,7 @@ def require_master_or_link(
         raise _unauthorized("Missing or invalid X-API-Key")
 
 
-router = APIRouter()
+router = APIRouter(prefix=API_PREFIX)
 master_only = [Depends(require_master_key)]
 read_only = [Depends(require_read_key)]
 upload_scoped = [Depends(require_upload_access)]
@@ -753,12 +756,15 @@ def _link_job_public(job: dict) -> dict:
         "created_at", "finished_at")}
 
 
-def _register_link_download(settings: Settings, path: Path, title: str) -> storage.UploadRecord:
+def _register_link_download(settings: Settings, path: Path, title: str,
+                            filename: str | None = None) -> storage.UploadRecord:
     """Blocking work (hash, verify, register); runs in a worker thread.
 
     Returns the finished upload record. The file is moved into videos/ and
     registered exactly like a completed upload, so the library, thumbnails and
-    WhatsApp sending all treat it as a normal video.
+    WhatsApp sending all treat it as a normal video. `filename` (TikTok
+    batch downloads) overrides the title-derived name; the stored file's
+    real extension always wins over the override's suffix.
     """
     size = path.stat().st_size
     ext = path.suffix.lower()
@@ -775,8 +781,11 @@ def _register_link_download(settings: Settings, path: Path, title: str) -> stora
         except validation.ValidationError as exc:
             raise link_download.LinkDownloadError(str(exc)) from exc
     sha = link_download.sha256_file(path)
-    filename = validation.safe_filename(title) or "video"
-    filename = validation.safe_filename(f"{Path(filename).stem or 'video'}{ext}")
+    if filename:
+        filename = validation.safe_filename(f"{Path(filename).stem or 'video'}{ext}")
+    else:
+        filename = validation.safe_filename(title) or "video"
+        filename = validation.safe_filename(f"{Path(filename).stem or 'video'}{ext}")
     upload_id = storage.new_id()
     record = storage.UploadRecord(upload_id=upload_id, filename=filename, size=size, sha256=sha,
                                   created_at=time.time(), status="complete")
@@ -810,7 +819,8 @@ async def _run_link_job(app: FastAPI, job_id: str) -> None:
         job["status"] = "downloading"
         tmpdir = settings.data_dir / "link-downloads" / job_id
         try:
-            info = await asyncio.to_thread(link_download.fetch_info, job["url"], settings.ytdlp_path)
+            info = await asyncio.to_thread(link_download.fetch_info, job["url"], settings.ytdlp_path,
+                                           cookies=settings.ytdlp_cookies)
             job["title"] = info["title"]
             job["site"] = info["site"]
             job["duration_seconds"] = info["duration"]
@@ -830,13 +840,17 @@ async def _run_link_job(app: FastAPI, job_id: str) -> None:
                 job["percent"] = percent
 
             path = await asyncio.to_thread(link_download.download, job["url"], tmpdir,
-                                           settings.ytdlp_path, settings.whatsapp_max_bytes, progress)
-            record = await asyncio.to_thread(_register_link_download, settings, path, job["title"])
-            await _record(app, "upsert", record.upload_id,
-                          {"filename": record.filename, "size": record.size, "status": "complete",
-                           "stored_as": record.stored_as, "sha256": record.sha256,
-                           "completed_at": utcnow(), "thumbnail_status": "pending"},
-                          {"title": record.filename})
+                                           settings.ytdlp_path, settings.whatsapp_max_bytes, progress,
+                                           cookies=settings.ytdlp_cookies)
+            record = await asyncio.to_thread(_register_link_download, settings, path, job["title"],
+                                             job.get("filename"))
+            job["saved_filename"] = record.filename
+            fields = {"filename": record.filename, "size": record.size, "status": "complete",
+                      "stored_as": record.stored_as, "sha256": record.sha256,
+                      "completed_at": utcnow(), "thumbnail_status": "pending"}
+            if job.get("catalog_extra"):
+                fields.update(job["catalog_extra"])
+            await _record(app, "upsert", record.upload_id, fields, {"title": record.filename})
             _spawn(app, _process_video(app, record.upload_id))
             if settings.whatsapp_prewarm:
                 _spawn(app, _prewarm_video(app, record.upload_id))
@@ -867,7 +881,7 @@ async def _run_link_job(app: FastAPI, job_id: str) -> None:
 async def download_from_link(body: LinkDownloadRequest, request: Request):
     """Download a video from a link and save it to the library, ready to send on WhatsApp.
 
-    The download runs in the background (one at a time); poll GET /videos/from-link/{id}
+    The download runs in the background (one at a time); poll GET /api/v1/videos/from-link/{id}
     for progress. The finished video is registered exactly like an upload, so it shows
     in the library with a thumbnail and can be sent from the Dispatcher.
     """
@@ -906,6 +920,248 @@ async def link_download_status(job_id: str, request: Request):
     return _link_job_public(job)
 
 
+# --------------------------------------------------------------------------- TikTok profile downloads
+
+
+class TikTokProfileRequest(BaseModel):
+    username: str = Field(..., max_length=2048, description="Username, @username, or TikTok profile link")
+    limit: int = Field(50, ge=1, le=200, description="Videos per page (newest first)")
+    offset: int = Field(0, ge=0, description="Skip this many videos (load more)")
+
+
+@router.post("/tiktok/profile", dependencies=master_only)
+async def get_tiktok_profile(body: TikTokProfileRequest, request: Request):
+    """List one page of a TikTok account's videos (metadata only, no download).
+
+    The newest videos come first; pass `offset` to load more. Photo
+    slideshows are skipped and counted, and yt-dlp's own error is returned
+    when the profile cannot be read.
+    """
+    settings = _settings(request)
+    if not link_download.ytdlp_available(settings.ytdlp_path):
+        raise HTTPException(503, "yt-dlp is not installed on this server. Install it with "
+                                 "`brew install yt-dlp` (macOS) or `pip install yt-dlp`, "
+                                 "then restart the server.")
+    try:
+        return await asyncio.to_thread(tiktok_profile.list_videos, body.username,
+                                       settings.ytdlp_path, settings.ytdlp_cookies,
+                                       body.limit, body.offset)
+    except tiktok_profile.TikTokProfileError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class TikTokVideoInput(BaseModel):
+    id: str = Field(..., max_length=64)
+    title: Optional[str] = Field(None, max_length=500)
+    upload_date: Optional[str] = Field(None, max_length=8)
+
+
+class TikTokDownloadRequest(BaseModel):
+    username: str = Field(..., max_length=2048)
+    video_ids: List[str] = Field(default_factory=list, max_length=500,
+                                 description="TikTok video ids to download")
+    videos: List[TikTokVideoInput] = Field(
+        default_factory=list, max_length=500,
+        description="Optional metadata for the picked videos (title/date for naming); "
+                    "ids not listed here are downloaded with no title")
+    name_template: str = Field("{username}_{date}_{index}", max_length=200,
+                               description="File-name template: {username} {date} {index} {id} {title}")
+
+
+@router.post("/tiktok/download", status_code=202, dependencies=master_only)
+async def download_tiktok_batch(body: TikTokDownloadRequest, request: Request):
+    """Download the picked videos from a TikTok profile, one at a time.
+
+    Creates a durable batch (it survives a server restart) and returns its
+    id; poll GET /api/v1/tiktok/batches/{id} for progress. Videos already in the
+    library are skipped as duplicates at once. The batch worker downloads
+    through the same single-download lock as link downloads, with a short
+    pause between videos.
+    """
+    settings = _settings(request)
+    try:
+        username = tiktok_profile.normalize_username(body.username)
+    except tiktok_profile.TikTokProfileError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not link_download.ytdlp_available(settings.ytdlp_path):
+        raise HTTPException(503, "yt-dlp is not installed on this server. Install it with "
+                                 "`brew install yt-dlp` (macOS) or `pip install yt-dlp`, "
+                                 "then restart the server.")
+    by_id = {}
+    for video in body.videos:
+        by_id[str(video.id)] = {"id": str(video.id), "title": video.title,
+                                "upload_date": video.upload_date}
+    for video_id in body.video_ids:
+        by_id.setdefault(str(video_id), {"id": str(video_id), "title": None, "upload_date": None})
+    if not by_id:
+        raise HTTPException(422, "Pick at least one video to download.")
+    if len(by_id) > 500:
+        raise HTTPException(422, "A batch holds at most 500 videos.")
+    videos = [{**v, "url": f"https://www.tiktok.com/@{username}/video/{v['id']}"}
+              for v in by_id.values()]
+    batches: TikTokBatches = request.app.state.tiktok_batches
+    batch_id = storage.new_id()
+    batch = await asyncio.to_thread(batches.create_batch, batch_id, username,
+                                    body.name_template or "{username}_{date}_{index}", videos)
+    wake = request.app.state.tiktok_wake
+    if wake is not None:
+        wake.set()
+    return {"batch_id": batch["batch_id"], "username": batch["username"],
+            "status": batch["status"], "total": batch["total"],
+            "skipped": batch["counts"]["skipped"]}
+
+
+@router.get("/tiktok/batches", dependencies=read_only)
+async def list_tiktok_batches(request: Request, limit: int = Query(20, ge=1, le=100)):
+    batches: TikTokBatches = request.app.state.tiktok_batches
+    return {"batches": await asyncio.to_thread(batches.list_batches, limit)}
+
+
+@router.get("/tiktok/thumbnail")
+async def get_tiktok_thumbnail(url: str = Query(..., max_length=2048)):
+    """Proxy one TikTok CDN thumbnail image to the browser.
+
+    No API key: an <img> tag cannot send the X-API-Key header, so this
+    endpoint is unauthenticated by design. That is safe because the fetch
+    is allowlisted to TikTok's image CDNs only (see
+    tiktok_profile.validate_thumbnail_url): it can only ever return a
+    public TikTok image, never an arbitrary URL or an internal address.
+    The result is capped at 5 MB and cached briefly server-side.
+    """
+    try:
+        content_type, data = await asyncio.to_thread(tiktok_profile.fetch_thumbnail, url)
+    except tiktok_profile.TikTokProfileError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, "Could not fetch that thumbnail.") from exc
+    return Response(content=data, media_type=content_type,
+                    headers={"Cache-Control": "private, max-age=600"})
+
+
+@router.get("/tiktok/batches/{batch_id}", dependencies=read_only)
+async def tiktok_batch_status(batch_id: str, request: Request):
+    batches: TikTokBatches = request.app.state.tiktok_batches
+    batch = await asyncio.to_thread(batches.get_batch, batch_id)
+    if batch is None:
+        raise HTTPException(404, "Unknown batch")
+    return batch
+
+
+@router.post("/tiktok/batches/{batch_id}/cancel", dependencies=master_only)
+async def cancel_tiktok_batch(batch_id: str, request: Request):
+    """Cancel the rest of a batch. The video downloading right now finishes;
+    everything still queued is cancelled."""
+    batches: TikTokBatches = request.app.state.tiktok_batches
+    ok = await asyncio.to_thread(batches.cancel_batch, batch_id)
+    if not ok:
+        raise HTTPException(404, "Unknown batch")
+    wake = request.app.state.tiktok_wake
+    if wake is not None:
+        wake.set()
+    return await asyncio.to_thread(batches.get_batch, batch_id)
+
+
+async def _run_tiktok_item(app: FastAPI, item: dict) -> None:
+    """Download one batch item through the link-download machinery.
+
+    The file name comes from the batch's template; the TikTok video id is
+    stored on the catalogue document, and the batch queue remembers the
+    download so a later run of the same profile skips it.
+    """
+    batches: TikTokBatches = app.state.tiktok_batches
+    settings = app.state.settings
+    batch = await asyncio.to_thread(batches.get_batch, item["batch_id"])
+    template = batch["name_template"] if batch else "{username}_{date}_{index}"
+    username = batch["username"] if batch else ""
+    filename = tiktok_profile.render_name(
+        template, username=username, date=item.get("upload_date") or "",
+        index=item["position"], video_id=item["tiktok_id"],
+        title=item.get("title") or "") + ".mp4"
+    job_id = storage.new_id()
+    job = {"id": job_id, "url": item["url"], "status": "queued",
+           "title": item.get("title"), "site": "tiktok", "duration_seconds": None,
+           "size_bytes": None, "downloaded_bytes": None, "total_bytes": None,
+           "percent": None, "error": None, "upload_id": None,
+           "created_at": time.time(), "finished_at": None,
+           "filename": filename,
+           "catalog_extra": {"tiktok_video_id": item["tiktok_id"]}}
+    app.state.link_jobs[job_id] = job
+    try:
+        await _run_link_job(app, job_id)
+    finally:
+        app.state.link_jobs.pop(job_id, None)
+    if job["status"] == "ready":
+        await asyncio.to_thread(batches.finish_item, item["id"], "ready",
+                                upload_id=job["upload_id"],
+                                filename=job.get("saved_filename"), username=username)
+    else:
+        await asyncio.to_thread(batches.finish_item, item["id"], "failed",
+                                error=job.get("error") or "The download failed.")
+
+
+async def _tiktok_worker(app: FastAPI) -> None:
+    """One batch item at a time, with a short jittered pause between videos
+    (TikTok rate-limits fast bulk downloads). The worker sleeps on an event
+    and wakes when a batch is created or cancelled, or every few seconds."""
+    batches: TikTokBatches = app.state.tiktok_batches
+    wake = app.state.tiktok_wake
+    while True:
+        item = await asyncio.to_thread(batches.claim_next)
+        if item is None:
+            if wake is not None:
+                wake.clear()
+                item = await asyncio.to_thread(batches.claim_next)
+            if item is None:
+                if wake is not None:
+                    try:
+                        await asyncio.wait_for(wake.wait(), timeout=5.0)
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(1.0)
+                continue
+        await _run_tiktok_item(app, item)
+        await asyncio.sleep(random.uniform(1.0, 2.0))
+
+
+class BulkRenameRequest(BaseModel):
+    upload_ids: List[str] = Field(..., min_length=1, max_length=200)
+    template: str = Field(..., min_length=1, max_length=200,
+                          description="Title template: {n} (1-based position), {title} (current title)")
+
+
+@router.post("/videos/bulk-rename", dependencies=master_only)
+async def bulk_rename_videos(body: BulkRenameRequest, request: Request):
+    """Rename several display titles at once, with a template.
+
+    Same title-only semantics as PATCH /api/v1/videos/{id}: the stored file name
+    does not change. Each video is renamed independently, so one unknown id
+    never stops the rest.
+    """
+    catalog = _need_catalog(request)
+    settings = _settings(request)
+    renamed, failed = [], []
+    seen = set()
+    for n, upload_id in enumerate(body.upload_ids, start=1):
+        if upload_id in seen:
+            continue
+        seen.add(upload_id)
+        if await asyncio.to_thread(storage.load_registry_entry, settings, upload_id) is None:
+            failed.append({"upload_id": upload_id, "error": "Unknown video"})
+            continue
+        try:
+            doc = await asyncio.to_thread(catalog.get, upload_id)
+            current = (doc or {}).get("title") or (doc or {}).get("filename") or ""
+            title = tiktok_profile.render_title(body.template, index=n, title=current)
+            if not title:
+                raise ValueError("The template produced an empty title.")
+            await asyncio.to_thread(catalog.upsert, upload_id, {"title": title})
+            renamed.append({"upload_id": upload_id, "title": title})
+        except Exception as exc:
+            failed.append({"upload_id": upload_id, "error": str(exc)[:200]})
+    return {"renamed": renamed, "failed": failed}
+
+
 @router.post("/videos/{upload_id}/link", dependencies=master_only)
 async def download_link(upload_id: str, request: Request):
     """A signed, 5-minute link to download or play ONE video without sending the API key.
@@ -915,7 +1171,7 @@ async def download_link(upload_id: str, request: Request):
     settings = _settings(request)
     if await asyncio.to_thread(storage.load_registry_entry, settings, upload_id) is None:
         raise HTTPException(404, "Unknown video")
-    path = f"/videos/{upload_id}/download"
+    path = f"{API_PREFIX}/videos/{upload_id}/download"
     if settings.api_key is None:
         return {"url": path, "expires_in": None}
     exp = int(time.time()) + LINK_TTL_SECONDS
@@ -965,7 +1221,7 @@ def _whatsapp_link(settings: Settings, upload_id: str, ttl_seconds: int = 900) -
     """
     if not settings.public_url:
         return None
-    link = f"{settings.public_url}/videos/{upload_id}/download"
+    link = f"{settings.public_url}{API_PREFIX}/videos/{upload_id}/download"
     if settings.api_key is not None:
         exp = int(time.time()) + ttl_seconds
         link += f"?exp={exp}&sig={_sign(_link_secret(settings), upload_id, exp)}"
@@ -1037,7 +1293,7 @@ async def whatsapp_qr(request: Request):
 async def whatsapp_connect(request: Request):
     """(Re)start the WhatsApp login in the background: a QR code appears to scan.
 
-    Returns 202 at once; poll GET /whatsapp/status and GET /whatsapp/qr.
+    Returns 202 at once; poll GET /api/v1/whatsapp/status and GET /api/v1/whatsapp/qr.
     A second call while a login is already running just reports it.
     """
     wa = request.app.state.whatsapp
@@ -1380,7 +1636,7 @@ async def whatsapp_send_batch(body: SendBatch, request: Request):
 
     Nothing is sent inside this request. Jobs are sent by `whatsapp_workers` background workers
     (default 3 on WAHA, 1 on Neonize): different numbers in parallel, one person's videos in order.
-    Watch them with GET /whatsapp/queue. The request is all-or-nothing: if any number or video is invalid, nothing is queued.
+    Watch them with GET /api/v1/whatsapp/queue. The request is all-or-nothing: if any number or video is invalid, nothing is queued.
     """
     q = _queue(request)
     settings = _settings(request)
@@ -1440,7 +1696,7 @@ async def whatsapp_send_batch(body: SendBatch, request: Request):
 
 async def _queue_payload(app: FastAPI, *, status: Optional[str] = None, batch_id: Optional[str] = None,
                        limit: int = 100, offset: int = 0) -> dict:
-    """The GET /whatsapp/queue payload; the REST endpoint and the SSE stream share it."""
+    """The GET /api/v1/whatsapp/queue payload; the REST endpoint and the SSE stream share it."""
     q = app.state.wa_queue
     jobs = await asyncio.to_thread(q.list, status, batch_id, limit, offset)
     waiting = [j["id"] for j in await asyncio.to_thread(q.list, "queued", None, 500, 0)][::-1]
@@ -1466,7 +1722,7 @@ async def whatsapp_queue(request: Request, status: Optional[str] = None, batch_i
 
 
 async def _queue_event_stream(app: FastAPI, is_disconnected) -> AsyncIterator[str]:
-    """The GET /whatsapp/queue/stream event source: a snapshot on connect, then
+    """The GET /api/v1/whatsapp/queue/stream event source: a snapshot on connect, then
     a `queue` event whenever a job changes and a `log` event for new log lines.
 
     Updates are coalesced to at most one snapshot per ~0.3 s per client and
@@ -1521,7 +1777,7 @@ async def _queue_event_stream(app: FastAPI, is_disconnected) -> AsyncIterator[st
 
 @router.get("/whatsapp/queue/stream", dependencies=read_only)
 async def whatsapp_queue_stream(request: Request):
-    """Live queue + logs as Server-Sent Events. Same payload as GET /whatsapp/queue
+    """Live queue + logs as Server-Sent Events. Same payload as GET /api/v1/whatsapp/queue
     on every `queue` event; `log` events carry new log lines; `: ping` every 15 s."""
     _queue(request)
     return StreamingResponse(_queue_event_stream(request.app, request.is_disconnected),
@@ -1780,7 +2036,7 @@ async def regenerate_thumbnail(upload_id: str, request: Request,
     await _record(request.app, "upsert", upload_id, fields)
     ready = fields.get("thumbnail_status") == "ready"
     return {"upload_id": upload_id, "thumbnail_status": fields.get("thumbnail_status"),
-            **({"thumbnail_url": f"/videos/{upload_id}/thumbnail"} if ready else {})}
+            **({"thumbnail_url": f"{API_PREFIX}/videos/{upload_id}/thumbnail"} if ready else {})}
 
 
 # --------------------------------------------------------------------------- thumbnail extractor
@@ -1950,7 +2206,7 @@ async def set_primary_thumbnail(upload_id: str, body: PrimaryThumbnail, request:
     await asyncio.to_thread(extracts.mark_primary, settings, body.thumbnail_id)
     await _record(request.app, "upsert", upload_id, {"thumbnail_status": "ready"})
     return {"upload_id": upload_id, "thumbnail_id": body.thumbnail_id,
-            "thumbnail_url": f"/videos/{upload_id}/thumbnail"}
+            "thumbnail_url": f"{API_PREFIX}/videos/{upload_id}/thumbnail"}
 
 
 @router.post("/whatsapp/send-images", status_code=202, dependencies=master_only)
@@ -1959,7 +2215,7 @@ async def whatsapp_send_images(body: SendImages, request: Request):
 
     Nothing is sent inside this request. The same queue workers that send videos send the images
     (different numbers in parallel, one person's images in order), as real photos through
-    `/api/sendImage` on WAHA. Watch them with GET /whatsapp/queue. All-or-nothing: if any number
+    `/api/sendImage` on WAHA. Watch them with GET /api/v1/whatsapp/queue. All-or-nothing: if any number
     or thumbnail is invalid, nothing is queued.
     """
     q = _queue(request)
@@ -2184,6 +2440,72 @@ async def download_video(
     )
 
 
+# --------------------------------------------------------------------------- legacy redirects (v40)
+#
+# Before v40 the API lived at the server root (/uploads, /videos,
+# /whatsapp/send, ...) and the pages at /v1/front-end/*. Existing clients
+# (the 41 Real Estate app) and signed links already handed to WAHA still
+# use those paths, so they answer 308 to the new locations. 308 preserves
+# the method and body, and the query string (a signed link's signature)
+# rides along unchanged; HEAD and the SSE stream path redirect the same
+# way. Controlled by VIDEO_UPLOAD_LEGACY_REDIRECTS (default on); the
+# redirects are removed one release after the real-estate app moves to
+# /api/v1.
+
+_LEGACY_PAGE_REDIRECTS = {
+    "/v1/front-end/dashboard": "/dashboard",
+    "/v1/front-end/upload": "/upload",
+    "/v1/front-end/whatsapp": "/whatsapp",
+    "/v1/front-end/lumenstudio": "/lumenstudio",
+}
+
+
+def _legacy_api_patterns() -> list:
+    """Regexes for the pre-v40 root API paths, derived from the router itself
+    so the redirect table can never drift from the real routes. Only known
+    legacy paths redirect; anything else 404s as before. Bare /whatsapp is
+    the setup page now and deliberately matches nothing here."""
+    patterns = []
+    seen = set()
+    for route in router.routes:
+        path = getattr(route, "path", "")
+        if not path.startswith(API_PREFIX + "/"):
+            continue
+        legacy = path[len(API_PREFIX):]
+        if legacy in seen:
+            continue
+        seen.add(legacy)
+        regex = re.sub(r"\{[^}:]+:path\}", r".+", legacy)
+        regex = re.sub(r"\{[^}]+\}", r"[^/]+", regex)
+        patterns.append(re.compile(regex))
+    return patterns
+
+
+class _LegacyRedirectMiddleware:
+    """308 the pre-v40 paths to their new homes (see above). Pure ASGI, so
+    streaming responses (the SSE queue stream) pass through untouched."""
+
+    def __init__(self, app):
+        self.app = app
+        self.patterns = _legacy_api_patterns()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            path = scope["path"]
+            target = _LEGACY_PAGE_REDIRECTS.get(path)
+            if target is None and any(p.fullmatch(path) for p in self.patterns):
+                target = API_PREFIX + path
+            if target is not None:
+                query = scope.get("query_string", b"").decode("latin-1")
+                location = target + (f"?{query}" if query else "")
+                await send({"type": "http.response.start", "status": 308,
+                            "headers": [(b"location", location.encode("latin-1")),
+                                        (b"content-length", b"0")]})
+                await send({"type": "http.response.body", "body": b""})
+                return
+        await self.app(scope, receive, send)
+
+
 # --------------------------------------------------------------------------- app factory
 
 
@@ -2273,7 +2595,7 @@ def create_app(settings: Optional[Settings] = None, catalog: Optional[Catalog] =
     async def lifespan(app: FastAPI):
         app.state.wa_loop = asyncio.get_running_loop()
         # Capture the app's own logs ("video_upload" and its children) into
-        # the ring buffer for GET /logs and the SSE stream. Attached here and
+        # the ring buffer for GET /api/v1/logs and the SSE stream. Attached here and
         # detached on shutdown, so test apps do not accumulate handlers.
         # uvicorn's default logging leaves the root at WARNING, which would
         # drop every INFO line before it reaches the buffer (most WhatsApp
@@ -2338,6 +2660,12 @@ def create_app(settings: Optional[Settings] = None, catalog: Optional[Catalog] =
         task = asyncio.create_task(cleanup_loop(settings, app.state.locks, app.state.hashers, expired,
                                                 wa_queue=app.state.wa_queue))
         _spawn(app, _reconcile_until_done(app))
+        lost_tiktok = await asyncio.to_thread(app.state.tiktok_batches.recover)
+        if lost_tiktok:
+            log.info("%d TikTok download(s) were interrupted by the last shutdown and are queued again.",
+                     lost_tiktok)
+        app.state.tiktok_wake = asyncio.Event()        # created inside the running loop (Python 3.9)
+        _spawn(app, _tiktok_worker(app))
         workers = []
         if whatsapp is not None and app.state.wa_queue is not None:
             lost = await asyncio.to_thread(app.state.wa_queue.recover)
@@ -2367,9 +2695,10 @@ def create_app(settings: Optional[Settings] = None, catalog: Optional[Catalog] =
             _logger.removeHandler(_buffer)
 
     app = FastAPI(title="Local video upload API", version="1.0.0", lifespan=lifespan,
-                  docs_url=None if settings.disable_docs else "/docs",
-                  redoc_url=None if settings.disable_docs else "/redoc",
-                  openapi_url=None if settings.disable_docs else "/openapi.json")
+                  docs_url=None if settings.disable_docs else f"{API_PREFIX}/docs",
+                  redoc_url=None if settings.disable_docs else f"{API_PREFIX}/redoc",
+                  openapi_url=None if settings.disable_docs else f"{API_PREFIX}/openapi.json",
+                  swagger_ui_oauth2_redirect_url=f"{API_PREFIX}/docs/oauth2-redirect")
     app.state.settings = settings
     app.state.locks = {}
     app.state.auth_limiter = AuthRateLimiter()
@@ -2379,16 +2708,18 @@ def create_app(settings: Optional[Settings] = None, catalog: Optional[Catalog] =
     app.state.whatsapp_lock = None
     app.state.wa_queue = SendQueue(settings.whatsapp_queue_path) if whatsapp is not None else None
     app.state.wa_wake = None
-    app.state.wa_paused = False                    # paused from the dashboard (POST /whatsapp/queue/pause)
+    app.state.wa_paused = False                    # paused from the dashboard (POST /api/v1/whatsapp/queue/pause)
     app.state.wa_progress = {}                         # job id -> {stage, done, total, timeline} while it is being sent
     app.state.wa_worker = {}                           # job id -> worker number (1-based) while it is being sent
-    app.state.wa_log_buffer = LogRingBuffer()          # recent log lines, for GET /logs and the SSE stream
+    app.state.wa_log_buffer = LogRingBuffer()          # recent log lines, for GET /api/v1/logs and the SSE stream
     app.state.wa_queue_watchers = set()                # asyncio.Queue per SSE subscriber (markers only)
     app.state.wa_loop = None                           # running loop, set in lifespan (for thread-safe wake-ups)
     app.state.wa_last_notify = 0.0                     # monotonic time of the last stream wake-up
     app.state.link_jobs = {}                           # link-download id -> job dict (in-memory only)
     app.state.link_lock = None  # created on first use, inside the running event loop (Python 3.9 binds it at creation)
-    app.state.wa_login_task = None   # the background login from POST /whatsapp/connect, while it runs
+    app.state.tiktok_batches = TikTokBatches(settings.tiktok_batches_path)
+    app.state.tiktok_wake = None  # created in lifespan, inside the running loop (Python 3.9)
+    app.state.wa_login_task = None   # the background login from POST /api/v1/whatsapp/connect, while it runs
     app.state.catalog_down_until = 0.0   # monotonic time before which MongoDB is not asked
     app.state.reconciling = False
     app.state.tasks = set()
@@ -2402,6 +2733,8 @@ def create_app(settings: Optional[Settings] = None, catalog: Optional[Catalog] =
             expose_headers=["Upload-Offset"],
         )
     app.include_router(router)
+    if settings.legacy_redirects:
+        app.add_middleware(_LegacyRedirectMiddleware)
 
     @app.middleware("http")
     async def _security_headers(request: Request, call_next):
@@ -2413,6 +2746,7 @@ def create_app(settings: Optional[Settings] = None, catalog: Optional[Catalog] =
         return response
 
     @app.get("/health")
+    @app.get(f"{API_PREFIX}/health")
     async def health(request: Request):
         if settings.api_key is not None:
             supplied = request.headers.get("x-api-key")
@@ -2426,53 +2760,120 @@ def create_app(settings: Optional[Settings] = None, catalog: Optional[Catalog] =
                 "catalogue": app.state.catalog is not None,
                 "whatsapp": whatsapp.state if whatsapp is not None else "disabled"}
 
-    @app.get("/v1/front-end/dashboard", include_in_schema=False)
-    async def dashboard_page():
-        """Browser dashboard. The HTML holds no secrets; every action needs the API key."""
-        return _serve_page("dashboard.html")
+    @app.get("/", include_in_schema=False)
+    async def root_page():
+        # 307, not 308: the root may grow a landing page in a later phase,
+        # and a permanent redirect would be cached past that change.
+        return RedirectResponse("/dashboard", status_code=307)
 
-    @app.get("/v1/front-end/upload", include_in_schema=False)
+    # The TypeScript SPA (migration phase (f), v45) serves the real page
+    # paths. The HTML holds no secrets; every action needs the API key.
+    # /dashboard/* is the SPA fallback: a refresh on a client route such
+    # as /dashboard/videos?status=complete returns index.html. The API is
+    # never shadowed — /api/v1/* is routed before these and unknown API
+    # paths still answer JSON 404, never HTML.
+    @app.get("/dashboard", include_in_schema=False)
+    @app.get("/dashboard/{path:path}", include_in_schema=False)
+    async def dashboard_page(path: str = ""):
+        """Browser dashboard (SPA): overview, videos, queue, contacts,
+        thumbnails, dispatcher."""
+        return _serve_spa()
+
+    @app.get("/upload", include_in_schema=False)
     async def upload_page():
-        """Browser upload page. The HTML holds no secrets; every action needs the API key."""
-        return _serve_page("upload.html")
+        """Browser upload page (SPA)."""
+        return _serve_spa()
 
-    @app.get("/v1/front-end/whatsapp", include_in_schema=False)
+    @app.get("/whatsapp", include_in_schema=False)
     async def whatsapp_page():
-        """WhatsApp setup page: scan the QR code to link the phone."""
-        return _serve_page("whatsapp.html")
+        """WhatsApp setup page (SPA): scan the QR code to link the phone."""
+        return _serve_spa()
 
-    @app.get("/v1/front-end/lumenstudio", include_in_schema=False)
+    @app.get("/assets/{path:path}", include_in_schema=False)
+    async def spa_asset(path: str):
+        """The SPA's content-hashed JS/CSS/worker/brand assets."""
+        return _serve_spa_asset(path)
+
+    @app.get("/lumenstudio", include_in_schema=False)
     async def lumenstudio_page():
         """Standalone LumenStudio premium product carousel."""
         return _serve_page("lumenstudio.html")
 
+    # During the migration (v41-v44) the SPA was previewed under /app;
+    # preview bookmarks 308 to the corresponding real paths.
+    @app.get("/app", include_in_schema=False)
+    @app.get("/app/{path:path}", include_in_schema=False)
+    async def spa_preview_redirect(request: Request, path: str = ""):
+        target = f"/{path}" if path else "/dashboard"
+        query = request.url.query
+        return RedirectResponse(target + (f"?{query}" if query else ""),
+                                status_code=308)
+
     return app
 
 
+# LumenStudio is the one hand-written page left in app/web/ (the SPA
+# below serves /dashboard, /upload and /whatsapp since v45). It is kept
+# exactly as it was: a per-response CSP nonce on its one inline <script>,
+# 'unsafe-inline' styles, Inter from Google Fonts.
 def _serve_page(filename: str) -> HTMLResponse:
-    """Serve a front-end page with a per-response CSP nonce on its inline scripts.
-
-    The pages are single-file apps with inline <script> and <style> blocks, so
-    the nonce is what tells the browser's own code apart from injected code.
-    Inline `style="..."` attributes are also used, and a nonce (or hash) in
-    style-src makes browsers ignore 'unsafe-inline' — so styles allow inline
-    (an attribute cannot carry a nonce, and it cannot run JavaScript) while
-    scripts stay nonce-only. All three pages load the Inter font from Google
-    Fonts (an @import in their <style> blocks). The upload page builds a Web
-    Worker from a Blob and hashes with WebAssembly, the dashboard plays
-    thumbnails and videos from Blob URLs, and both use a data: favicon.
-    """
+    """Serve LumenStudio with a per-response CSP nonce on its inline script."""
     nonce = secrets.token_urlsafe(16)
     html = (WEB_DIR / filename).read_text(encoding="utf-8")
-    html = html.replace("<script", f'<script nonce="{nonce}"')
+    html = html.replace("<script", f'<script nonce="{nonce}"', 1)
     csp = ("default-src 'self'; "
            f"script-src 'self' 'nonce-{nonce}' 'wasm-unsafe-eval'; "
            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
            "font-src 'self' https://fonts.gstatic.com; "
-           "img-src 'self' data: blob:; media-src 'self' blob:; "
+           "img-src 'self' data: blob: https://*.tiktokcdn.com; media-src 'self' blob:; "
            "worker-src blob:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; "
            "frame-ancestors 'none'")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache", "Content-Security-Policy": csp})
 
+
+# The SPA (frontend/, TypeScript + React Router) builds to index.html +
+# hashed assets in app/web/dist/ and serves /dashboard, /upload and
+# /whatsapp (phase (f), v45; previewed at /app in v41-v44). It needs no
+# nonce and no 'unsafe-inline': the bundle is external files and the SPA
+# uses zero inline styles, so its CSP is strict. 'wasm-unsafe-eval' is
+# the narrow WASM allowance the upload hash worker needs (not
+# 'unsafe-eval'); worker-src 'self' covers the hashed worker asset and
+# blob: stays for media object URLs.
+SPA_DIR = WEB_DIR / "dist"
+SPA_CSP = ("default-src 'self'; "
+           "script-src 'self' 'wasm-unsafe-eval'; "
+           "style-src 'self' https://fonts.googleapis.com; "
+           "font-src 'self' https://fonts.gstatic.com; "
+           "img-src 'self' data: blob: https://*.tiktokcdn.com; media-src 'self' blob:; "
+           "worker-src 'self' blob:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; "
+           "frame-ancestors 'none'")
+
+
+def _serve_spa():
+    """Serve the SPA's index.html (the page paths + client-route fallback).
+
+    index.html is no-cache so a new build is picked up at once; the
+    hashed assets it references cache forever (see _serve_spa_asset).
+    """
+    index = SPA_DIR / "index.html"
+    if not index.is_file():
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    return HTMLResponse(index.read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-cache",
+                                 "Content-Security-Policy": SPA_CSP})
+
+
+def _serve_spa_asset(path: str):
+    """Serve one content-hashed asset from app/web/dist/assets/.
+
+    Traversal out of the assets directory is a JSON 404, never a file
+    read; a missing asset is a JSON 404 too, never index.html.
+    """
+    target = (SPA_DIR / "assets" / path).resolve()
+    if (SPA_DIR / "assets").resolve() in target.parents and target.is_file():
+        return FileResponse(target, headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "Content-Security-Policy": SPA_CSP})
+    return JSONResponse({"detail": "Not Found"}, status_code=404)
 
 app = create_app()

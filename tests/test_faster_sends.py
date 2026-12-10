@@ -46,7 +46,7 @@ def test_speed_defaults(monkeypatch, tmp_path):
 def test_small_video_with_a_link_goes_by_link(tmp_path):
     fake = FakeWaha()
     svc = _service_with_inline(fake, tmp_path, 5 * MiB, public_url="http://host.docker.internal:8000")
-    link = "http://host.docker.internal:8000/videos/x/download?exp=1&sig=2"
+    link = "http://host.docker.internal:8000/api/v1/videos/x/download?exp=1&sig=2"
     svc.send_video("+966501234567", video(tmp_path, 100_000), as_document=True, link=link)
     body = fake.sent[0][1]["file"]
     assert body["url"] == link and "data" not in body
@@ -132,7 +132,7 @@ def test_queueing_a_video_prewarms_its_copy(tmp_path):
         copy = media.whatsapp_copy_path(settings.whatsapp_convert_dir, entry.stored_as)
         assert wait_for(lambda: copy.is_file(), timeout=15), "upload pre-warm never built the copy"
         copy.unlink()                       # the queue pre-warm must build it again
-        assert c.post("/whatsapp/queue/pause", headers=MASTER, json={"paused": True}).status_code == 200
+        assert c.post("/api/v1/whatsapp/queue/pause", headers=MASTER, json={"paused": True}).status_code == 200
         assert post(c, to="0501234567", video_ids=[uid]).status_code == 202
         assert wait_for(lambda: copy.is_file(), timeout=15), "queueing did not pre-warm the copy"
         assert codecs(copy) == {"h264", "aac"}

@@ -80,7 +80,7 @@ def create_backend_app(
     @app.post("/api/videos/uploads", status_code=201)
     def start_upload(body: NewUpload, user: str = Depends(current_user)):
         # Put YOUR rules here: quotas, permissions, "does this property exist?", ...
-        info = call_upload_server("POST", "/uploads", json=body.model_dump(exclude_none=True))
+        info = call_upload_server("POST", "/api/v1/uploads", json=body.model_dump(exclude_none=True))
         uploads[info["upload_id"]] = {
             "user": user,
             "filename": info["filename"],
@@ -90,7 +90,7 @@ def create_backend_app(
         return {
             "upload_id": info["upload_id"],
             "upload_token": info["upload_token"],  # sent as X-Upload-Token by the client
-            "upload_url": f"{public_upload_url.rstrip('/')}/uploads/{info['upload_id']}",
+            "upload_url": f"{public_upload_url.rstrip('/')}/api/v1/uploads/{info['upload_id']}",
             "chunk_size": info["chunk_size"],
             "filename": info["filename"],
             "size": info["size"],
@@ -102,7 +102,7 @@ def create_backend_app(
         if row is None or row["user"] != user:
             raise HTTPException(404, "Unknown upload")
         # Never trust the client's "I'm done": ask the upload server.
-        info = call_upload_server("GET", f"/uploads/{upload_id}")
+        info = call_upload_server("GET", f"/api/v1/uploads/{upload_id}")
         if info["status"] != "complete":
             raise HTTPException(409, {"message": "Upload is not finished", "offset": info["offset"], "size": info["size"]})
         row["status"] = "complete"

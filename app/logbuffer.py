@@ -1,4 +1,4 @@
-"""In-memory ring buffer of recent log lines, for GET /logs and the SSE stream.
+"""In-memory ring buffer of recent log lines, for GET /api/v1/logs and the SSE stream.
 
 The buffer starts empty at server start: logs from before the restart are
 not available here (they still live in the terminal as before). Entries are

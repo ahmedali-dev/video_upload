@@ -42,7 +42,7 @@ def _service_with_inline(fake, tmp_path, inline_max_bytes, **settings_kw):
 def test_file_over_5_mb_goes_by_link_when_a_public_url_is_set(tmp_path):
     fake = FakeWaha()
     svc = _service_with_inline(fake, tmp_path, 5 * MiB, public_url="http://host.docker.internal:8000")
-    link = "http://host.docker.internal:8000/videos/x/download?exp=1&sig=2"
+    link = "http://host.docker.internal:8000/api/v1/videos/x/download?exp=1&sig=2"
     svc.send_video("+966501234567", video(tmp_path, 6 * MiB), as_document=True, link=link)
     body = fake.sent[0][1]["file"]
     assert body["url"] == link and "data" not in body

@@ -72,10 +72,10 @@ def test_startup_allows_loopback_without_key(monkeypatch):
 def test_link_secret_signs_links_and_master_key_does_not(tmp_path):
     with make_app(tmp_path, link_secret="l" * 32) as c:
         uid = upload(c)
-        url = c.post(f"/videos/{uid}/link", headers=MASTER).json()["url"]
+        url = c.post(f"/api/v1/videos/{uid}/link", headers=MASTER).json()["url"]
         assert c.get(url).status_code == 200
         exp = int(time.time()) + 300
-        master_signed = f"/videos/{uid}/download?exp={exp}&sig={_sign('secret', uid, exp)}"
+        master_signed = f"/api/v1/videos/{uid}/download?exp={exp}&sig={_sign('secret', uid, exp)}"
         assert c.get(master_signed).status_code == 401
 
 
@@ -83,27 +83,27 @@ def test_link_secret_falls_back_to_master_key(tmp_path):
     with make_app(tmp_path) as c:
         uid = upload(c)
         exp = int(time.time()) + 300
-        manual = f"/videos/{uid}/download?exp={exp}&sig={_sign('secret', uid, exp)}"
+        manual = f"/api/v1/videos/{uid}/download?exp={exp}&sig={_sign('secret', uid, exp)}"
         assert c.get(manual).status_code == 200
 
 
 def test_readonly_key_can_read_but_not_write(tmp_path):
     with make_app(tmp_path, whatsapp=True, readonly_key="readonly-key") as c:
-        for path in ("/videos", "/uploads", "/whatsapp/status", "/whatsapp/contacts",
-                     "/whatsapp/queue", "/extracts"):
+        for path in ("/api/v1/videos", "/api/v1/uploads", "/api/v1/whatsapp/status", "/api/v1/whatsapp/contacts",
+                     "/api/v1/whatsapp/queue", "/api/v1/extracts"):
             assert c.get(path, headers=READONLY).status_code == 200, path
-        assert c.get("/videos/nope/thumbnail", headers=READONLY).status_code == 404
-        assert c.post("/uploads", headers=READONLY, json={"filename": "x.mp4", "size": 10}).status_code == 401
-        assert c.post("/whatsapp/send", headers=READONLY,
+        assert c.get("/api/v1/videos/nope/thumbnail", headers=READONLY).status_code == 404
+        assert c.post("/api/v1/uploads", headers=READONLY, json={"filename": "x.mp4", "size": 10}).status_code == 401
+        assert c.post("/api/v1/whatsapp/send", headers=READONLY,
                       json={"to": "0501234567", "video_ids": []}).status_code == 401
-        assert c.delete("/videos/nope", headers=READONLY).status_code == 401
-        assert c.get("/videos", headers={"X-API-Key": "wrong"}).status_code == 401
+        assert c.delete("/api/v1/videos/nope", headers=READONLY).status_code == 401
+        assert c.get("/api/v1/videos", headers={"X-API-Key": "wrong"}).status_code == 401
 
 
 def test_readonly_key_can_download(tmp_path):
     with make_app(tmp_path, readonly_key="readonly-key") as c:
         uid = upload(c)
-        assert c.get(f"/videos/{uid}/download", headers=READONLY).status_code == 200
+        assert c.get(f"/api/v1/videos/{uid}/download", headers=READONLY).status_code == 200
 
 
 # --------------------------------------------------------------------------- B3: shorter WhatsApp links
@@ -179,26 +179,26 @@ def test_rate_limiter_window_expires_old_failures_and_reset_clears():
 def test_rate_limiter_blocks_repeated_bad_api_keys(tmp_path):
     with make_app(tmp_path) as c:
         for _ in range(10):
-            assert c.get("/videos", headers={"X-API-Key": "wrong"}).status_code == 401
-        r = c.get("/videos", headers={"X-API-Key": "wrong"})
+            assert c.get("/api/v1/videos", headers={"X-API-Key": "wrong"}).status_code == 401
+        r = c.get("/api/v1/videos", headers={"X-API-Key": "wrong"})
         assert r.status_code == 429 and r.headers.get("retry-after")
-        assert c.get("/videos", headers=MASTER).status_code == 429   # valid key, still blocked
+        assert c.get("/api/v1/videos", headers=MASTER).status_code == 429   # valid key, still blocked
 
 
 def test_rate_limiter_blocks_repeated_bad_upload_tokens(tmp_path):
     with make_app(tmp_path) as c:
-        info = c.post("/uploads", headers=MASTER,
+        info = c.post("/api/v1/uploads", headers=MASTER,
                       json={"filename": "v.mp4", "size": 10, "sha256": "a" * 64}).json()
         bad = {"X-Upload-Token": "wrong", "Upload-Offset": "0"}
         for _ in range(10):
-            assert c.patch(f"/uploads/{info['upload_id']}", headers=bad, content=b"x").status_code == 401
-        assert c.patch(f"/uploads/{info['upload_id']}", headers=bad, content=b"x").status_code == 429
+            assert c.patch(f"/api/v1/uploads/{info['upload_id']}", headers=bad, content=b"x").status_code == 401
+        assert c.patch(f"/api/v1/uploads/{info['upload_id']}", headers=bad, content=b"x").status_code == 429
 
 
 def test_rate_limiter_blocks_repeated_bad_signed_links(tmp_path):
     with make_app(tmp_path) as c:
         uid = upload(c)
-        bad = f"/videos/{uid}/download?exp={int(time.time()) + 300}&sig={'0' * 64}"
+        bad = f"/api/v1/videos/{uid}/download?exp={int(time.time()) + 300}&sig={'0' * 64}"
         for _ in range(10):
             assert c.get(bad).status_code == 401
         r = c.get(bad)
@@ -287,15 +287,16 @@ def test_verify_ffprobe_defaults_on(monkeypatch):
 
 def test_docs_disabled_by_default(tmp_path):
     with make_app(tmp_path) as c:
-        assert c.get("/docs").status_code == 404
-        assert c.get("/redoc").status_code == 404
-        assert c.get("/openapi.json").status_code == 404
+        assert c.get("/api/v1/docs").status_code == 404
+        assert c.get("/api/v1/redoc").status_code == 404
+        assert c.get("/api/v1/openapi.json").status_code == 404
+        assert c.get("/docs").status_code == 404  # docs live under the prefix now
 
 
 def test_docs_enabled_when_flag_off(tmp_path):
     with make_app(tmp_path, disable_docs=False) as c:
-        assert c.get("/openapi.json").status_code == 200
-        assert c.get("/docs").status_code == 200
+        assert c.get("/api/v1/openapi.json").status_code == 200
+        assert c.get("/api/v1/docs").status_code == 200
 
 
 def test_health_minimal_without_a_valid_key(tmp_path):
@@ -318,36 +319,40 @@ def test_health_full_body_when_no_key_configured(tmp_path):
 
 def test_security_headers_on_api_and_pages(tmp_path):
     with make_app(tmp_path) as c:
-        for path in ("/health", "/videos"):
+        for path in ("/health", "/api/v1/videos"):
             r = c.get(path, headers=MASTER)
             assert r.headers["x-content-type-options"] == "nosniff"
             assert r.headers["x-frame-options"] == "DENY"
             assert r.headers["referrer-policy"] == "no-referrer"
-        r = c.get("/v1/front-end/dashboard")
+        r = c.get("/dashboard")
         assert r.headers["x-content-type-options"] == "nosniff"
         assert r.headers["x-frame-options"] == "DENY"
 
 
-def test_pages_carry_a_csp_nonce(tmp_path):
+def test_pages_carry_a_strict_csp_and_lumenstudio_a_nonce(tmp_path):
+    # v45: the SPA pages carry the strict CSP (external hashed bundle,
+    # zero inline styles — no nonce, no 'unsafe-inline'); only the
+    # hand-written LumenStudio page still gets a per-response nonce.
     with make_app(tmp_path) as c:
-        for path in ("/v1/front-end/dashboard", "/v1/front-end/upload"):
-            first = c.get(path)
-            assert first.status_code == 200
-            csp = first.headers["content-security-policy"]
-            nonce = csp.split("'nonce-")[1].split("'")[0]
-            assert f'<script nonce="{nonce}"' in first.text
-            # Styles allow inline (a nonce in style-src would make browsers
-            # ignore 'unsafe-inline' and break the pages' style="..." attributes).
-            style_src = csp.split("style-src")[1].split(";")[0]
-            assert "'unsafe-inline'" in style_src and "nonce-" not in style_src
+        for path in ("/dashboard", "/upload", "/whatsapp"):
+            r = c.get(path)
+            assert r.status_code == 200, path
+            csp = r.headers["content-security-policy"]
             script_src = csp.split("script-src")[1].split(";")[0]
-            assert "'unsafe-inline'" not in script_src and "'unsafe-eval'" not in script_src
-            assert "'wasm-unsafe-eval'" in script_src
-            second = c.get(path)   # a fresh nonce on every response
-            assert second.headers["content-security-policy"] != csp
-        r = c.get("/v1/front-end/lumenstudio")
-        assert "fonts.googleapis.com" in r.headers["content-security-policy"]
-        assert "fonts.gstatic.com" in r.headers["content-security-policy"]
+            assert "'self'" in script_src and "'wasm-unsafe-eval'" in script_src
+            assert "'unsafe-inline'" not in csp and "'unsafe-eval'" not in csp
+            assert "nonce-" not in csp
+            style_src = csp.split("style-src")[1].split(";")[0]
+            assert "'unsafe-inline'" not in style_src
+        first = c.get("/lumenstudio")
+        assert first.status_code == 200
+        csp = first.headers["content-security-policy"]
+        nonce = csp.split("'nonce-")[1].split("'")[0]
+        assert f'<script nonce="{nonce}"' in first.text
+        assert "fonts.googleapis.com" in csp
+        assert "fonts.gstatic.com" in csp
+        second = c.get("/lumenstudio")   # a fresh nonce on every response
+        assert second.headers["content-security-policy"] != csp
 
 
 # --------------------------------------------------------------------------- B9: smaller default batch

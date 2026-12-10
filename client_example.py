@@ -72,7 +72,7 @@ def say(message: str) -> None:
 
 def send_file(client: httpx.Client, url: str, path: Path, offset: int, size: int,
               chunk_size: int, retries: int = 8, label: str | None = None) -> None:
-    """Send the file's bytes to `url` (…/uploads/<id>), resuming through failures.
+    """Send the file's bytes to `url` (…/api/v1/uploads/<id>), resuming through failures.
 
     `client` already carries the credential header (X-Upload-Token or X-API-Key).
     """
@@ -164,10 +164,10 @@ def upload(base_url: str, path: Path, api_key: str | None, chunk_size: int | Non
     size = path.stat().st_size
     client = httpx.Client(headers=headers, timeout=TIMEOUT)
     hashing = (hash_pool or ThreadPoolExecutor(1)).submit(sha256_of, path)
-    r = client.post(f"{base_url.rstrip('/')}/uploads", json={"filename": path.name, "size": size})
+    r = client.post(f"{base_url.rstrip('/')}/api/v1/uploads", json={"filename": path.name, "size": size})
     r.raise_for_status()
     info = r.json()
-    url = f"{base_url.rstrip('/')}/uploads/{info['upload_id']}"
+    url = f"{base_url.rstrip('/')}/api/v1/uploads/{info['upload_id']}"
     send_file(client, url, path, 0, size, chunk_size or info["chunk_size"], retries)
     r = client.post(f"{url}/complete", json={"sha256": hashing.result()})
     r.raise_for_status()

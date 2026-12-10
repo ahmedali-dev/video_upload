@@ -39,14 +39,14 @@ def client(settings):
 
 def create(client, name, data, sha=None):
     return client.post(
-        "/uploads",
+        "/api/v1/uploads",
         headers=KEY,
         json={"filename": name, "size": len(data), "sha256": sha or hashlib.sha256(data).hexdigest()},
     )
 
 
 def patch(client, upload_id, offset, data):
-    return client.patch(f"/uploads/{upload_id}", headers={**KEY, "Upload-Offset": str(offset)}, content=data)
+    return client.patch(f"/api/v1/uploads/{upload_id}", headers={**KEY, "Upload-Offset": str(offset)}, content=data)
 
 
 # ------------------------------------------------------------------ happy paths
@@ -59,7 +59,7 @@ def test_single_request_upload(client, settings):
     r = patch(client, upload_id, 0, data)
     assert r.status_code == 200 and r.json()["complete"] is True
 
-    r = client.post(f"/uploads/{upload_id}/complete", headers=KEY)
+    r = client.post(f"/api/v1/uploads/{upload_id}/complete", headers=KEY)
     assert r.status_code == 200 and r.json()["status"] == "complete"
 
     stored = settings.final_dir / r.json()["stored_as"]
@@ -74,11 +74,11 @@ def test_chunked_upload_with_resume(client, settings):
     assert patch(client, upload_id, 0, data[:300_000]).json()["offset"] == 300_000
 
     # "Connection dropped": client asks where to resume.
-    status = client.get(f"/uploads/{upload_id}", headers=KEY).json()
+    status = client.get(f"/api/v1/uploads/{upload_id}", headers=KEY).json()
     assert status["offset"] == 300_000
 
     assert patch(client, upload_id, 300_000, data[300_000:]).json()["complete"] is True
-    r = client.post(f"/uploads/{upload_id}/complete", headers=KEY)
+    r = client.post(f"/api/v1/uploads/{upload_id}/complete", headers=KEY)
     assert r.status_code == 200
     assert (settings.final_dir / r.json()["stored_as"]).read_bytes() == data
 
@@ -87,8 +87,8 @@ def test_complete_is_idempotent(client):
     data = fake_mp4(50_000)
     upload_id = create(client, "a.mp4", data).json()["upload_id"]
     patch(client, upload_id, 0, data)
-    first = client.post(f"/uploads/{upload_id}/complete", headers=KEY).json()
-    second = client.post(f"/uploads/{upload_id}/complete", headers=KEY).json()
+    first = client.post(f"/api/v1/uploads/{upload_id}/complete", headers=KEY).json()
+    second = client.post(f"/api/v1/uploads/{upload_id}/complete", headers=KEY).json()
     assert first == second
 
 
@@ -96,7 +96,7 @@ def test_arabic_filename_is_kept_but_sanitised(client, settings):
     data = fake_mp4(40_000)
     upload_id = create(client, "../../فيديو العقار.mp4", data).json()["upload_id"]
     patch(client, upload_id, 0, data)
-    stored = client.post(f"/uploads/{upload_id}/complete", headers=KEY).json()["stored_as"]
+    stored = client.post(f"/api/v1/uploads/{upload_id}/complete", headers=KEY).json()["stored_as"]
     assert "فيديو" in stored and "/" not in stored and ".." not in stored
     assert (settings.final_dir / stored).exists()
 
@@ -105,8 +105,8 @@ def test_arabic_filename_is_kept_but_sanitised(client, settings):
 
 
 def test_auth_required(client):
-    assert client.get("/videos").status_code == 401
-    assert client.post("/uploads", json={}).status_code == 401
+    assert client.get("/api/v1/videos").status_code == 401
+    assert client.post("/api/v1/uploads", json={}).status_code == 401
     assert client.get("/health").status_code == 200  # health stays open
 
 
@@ -116,7 +116,7 @@ def test_bad_extension_rejected(client):
 
 
 def test_too_large_rejected(client):
-    r = client.post("/uploads", headers=KEY,
+    r = client.post("/api/v1/uploads", headers=KEY,
                     json={"filename": "big.mp4", "size": 11 * 1024 * 1024, "sha256": "0" * 64})
     assert r.status_code == 413
 
@@ -156,7 +156,7 @@ def test_hash_mismatch_detected_and_upload_discarded(client, settings):
     data = fake_mp4(120_000)
     upload_id = create(client, "a.mp4", data, sha="f" * 64).json()["upload_id"]
     patch(client, upload_id, 0, data)
-    r = client.post(f"/uploads/{upload_id}/complete", headers=KEY)
+    r = client.post(f"/api/v1/uploads/{upload_id}/complete", headers=KEY)
     assert r.status_code == 422 and "SHA-256" in r.json()["detail"]
     assert list(settings.final_dir.iterdir()) == []
     assert storage.load_record(settings, upload_id) is None
@@ -166,13 +166,13 @@ def test_complete_before_all_bytes_is_409(client):
     data = fake_mp4(100_000)
     upload_id = create(client, "a.mp4", data).json()["upload_id"]
     patch(client, upload_id, 0, data[:10_000])
-    r = client.post(f"/uploads/{upload_id}/complete", headers=KEY)
+    r = client.post(f"/api/v1/uploads/{upload_id}/complete", headers=KEY)
     assert r.status_code == 409 and r.json()["detail"]["offset"] == 10_000
 
 
 def test_path_traversal_ids_are_not_found(client):
-    assert client.get("/uploads/..%2F..%2Fetc%2Fpasswd", headers=KEY).status_code == 404
-    assert client.get("/uploads/not-a-real-id", headers=KEY).status_code == 404
+    assert client.get("/api/v1/uploads/..%2F..%2Fetc%2Fpasswd", headers=KEY).status_code == 404
+    assert client.get("/api/v1/uploads/not-a-real-id", headers=KEY).status_code == 404
 
 
 def test_insufficient_disk_space_rejected(settings):
@@ -185,7 +185,7 @@ def test_abort_deletes_partial_file(client, settings):
     data = fake_mp4(100_000)
     upload_id = create(client, "a.mp4", data).json()["upload_id"]
     patch(client, upload_id, 0, data[:50_000])
-    assert client.delete(f"/uploads/{upload_id}", headers=KEY).status_code == 204
+    assert client.delete(f"/api/v1/uploads/{upload_id}", headers=KEY).status_code == 204
     assert list(settings.staging_dir.iterdir()) == []
 
 
@@ -199,7 +199,7 @@ def test_upload_is_streamed_not_buffered(client, settings):
     with TestClient(create_app(big)) as c:
         upload_id = create(c, "big.mp4", data).json()["upload_id"]
         r = c.patch(
-            f"/uploads/{upload_id}",
+            f"/api/v1/uploads/{upload_id}",
             headers={**KEY, "Upload-Offset": "0"},
             content=(data[i:i + 65536] for i in range(0, len(data), 65536)),  # generator => chunked body
         )

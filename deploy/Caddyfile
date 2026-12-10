@@ -9,6 +9,10 @@
 # Start the app itself with a key of at least 32 characters, for example:
 #     VIDEO_UPLOAD_API_KEY=<32+ chars> VIDEO_UPLOAD_HOST=127.0.0.1 \
 #         uvicorn app.main:app --host 127.0.0.1 --port 8000
+# URL layout (v40): the API is under /api/v1/..., the pages at /dashboard,
+# /upload and /whatsapp, /health at the root. Everything is proxied to
+# the app as-is — no path rewriting here; the app itself answers the
+# pre-v40 paths with 308 redirects (VIDEO_UPLOAD_LEGACY_REDIRECTS).
 example.com {
     # Large uploads: the app enforces its own VIDEO_UPLOAD_MAX_UPLOAD_GB
     # limit, so do not let the proxy cap the body first. (Chunks are 16 MB

@@ -40,14 +40,14 @@ def create(client, data, declare=True, name="clip.mp4"):
     body = {"filename": name, "size": len(data)}
     if declare:
         body["sha256"] = sha(data)
-    r = client.post("/uploads", headers=MASTER, json=body)
+    r = client.post("/api/v1/uploads", headers=MASTER, json=body)
     assert r.status_code == 201, r.text
     info = r.json()
     return info["upload_id"], {"X-Upload-Token": info["upload_token"]}
 
 
 def patch(client, uid, tok, offset, data):
-    return client.patch(f"/uploads/{uid}", headers={**tok, "Upload-Offset": str(offset)}, content=data)
+    return client.patch(f"/api/v1/uploads/{uid}", headers={**tok, "Upload-Offset": str(offset)}, content=data)
 
 
 @pytest.fixture
@@ -71,7 +71,7 @@ def test_declared_at_complete_instead_of_at_create(client, settings):
     data = fake_mp4(700_000)
     uid, tok = create(client, data, declare=False)
     assert patch(client, uid, tok, 0, data).status_code == 200
-    r = client.post(f"/uploads/{uid}/complete", headers=tok, json={"sha256": sha(data).upper()})
+    r = client.post(f"/api/v1/uploads/{uid}/complete", headers=tok, json={"sha256": sha(data).upper()})
     assert r.status_code == 200 and r.json()["status"] == "complete"
     assert r.json()["sha256"] == sha(data)  # the hash the server computed and verified
     assert (settings.final_dir / r.json()["stored_as"]).read_bytes() == data
@@ -83,31 +83,31 @@ def test_old_clients_still_work(client, settings):
     data = fake_mp4(300_000)
     uid, tok = create(client, data, declare=True)
     patch(client, uid, tok, 0, data)
-    assert client.post(f"/uploads/{uid}/complete", headers=tok).status_code == 200
+    assert client.post(f"/api/v1/uploads/{uid}/complete", headers=tok).status_code == 200
     data2 = fake_mp4(300_000)
     uid2, tok2 = create(client, data2, declare=True)
     patch(client, uid2, tok2, 0, data2)
-    assert client.post(f"/uploads/{uid2}/complete", headers=tok2, json={"sha256": sha(data2)}).status_code == 200
+    assert client.post(f"/api/v1/uploads/{uid2}/complete", headers=tok2, json={"sha256": sha(data2)}).status_code == 200
 
 
 def test_missing_hash_everywhere_is_422_and_nothing_is_deleted(client, settings):
     data = fake_mp4(200_000)
     uid, tok = create(client, data, declare=False)
     patch(client, uid, tok, 0, data)
-    r = client.post(f"/uploads/{uid}/complete", headers=tok)
+    r = client.post(f"/api/v1/uploads/{uid}/complete", headers=tok)
     assert r.status_code == 422 and "sha256 is required" in r.json()["detail"]
     assert storage.part_path(settings, uid).exists()  # the bytes are kept...
-    assert client.post(f"/uploads/{uid}/complete", headers=tok, json={"sha256": sha(data)}).status_code == 200  # ...so retrying works
+    assert client.post(f"/api/v1/uploads/{uid}/complete", headers=tok, json={"sha256": sha(data)}).status_code == 200  # ...so retrying works
 
 
 def test_two_different_declarations_are_rejected_without_deleting(client, settings):
     data = fake_mp4(200_000)
     uid, tok = create(client, data, declare=True)
     patch(client, uid, tok, 0, data)
-    r = client.post(f"/uploads/{uid}/complete", headers=tok, json={"sha256": "a" * 64})
+    r = client.post(f"/api/v1/uploads/{uid}/complete", headers=tok, json={"sha256": "a" * 64})
     assert r.status_code == 422 and "differs" in r.json()["detail"]
     assert storage.part_path(settings, uid).exists()
-    assert client.post(f"/uploads/{uid}/complete", headers=tok).status_code == 200
+    assert client.post(f"/api/v1/uploads/{uid}/complete", headers=tok).status_code == 200
 
 
 @pytest.mark.parametrize("bad", ["short", "z" * 64, "a" * 63, 123])
@@ -115,14 +115,14 @@ def test_malformed_hash_in_complete_body_is_422(client, bad):
     data = fake_mp4(100_000)
     uid, tok = create(client, data, declare=False)
     patch(client, uid, tok, 0, data)
-    assert client.post(f"/uploads/{uid}/complete", headers=tok, json={"sha256": bad}).status_code == 422
+    assert client.post(f"/api/v1/uploads/{uid}/complete", headers=tok, json={"sha256": bad}).status_code == 422
 
 
 def test_wrong_late_hash_is_detected_and_the_upload_discarded(client, settings):
     data = fake_mp4(200_000)
     uid, tok = create(client, data, declare=False)
     patch(client, uid, tok, 0, data)
-    r = client.post(f"/uploads/{uid}/complete", headers=tok, json={"sha256": "0" * 64})
+    r = client.post(f"/api/v1/uploads/{uid}/complete", headers=tok, json={"sha256": "0" * 64})
     assert r.status_code == 422 and "SHA-256 mismatch" in r.json()["detail"]
     assert list(settings.final_dir.iterdir()) == [] and list(settings.registry_dir.iterdir()) == []
     assert storage.load_record(settings, uid) is None
@@ -134,7 +134,7 @@ def test_one_flipped_byte_in_the_middle_is_caught(client):
     corrupt[300_000] ^= 0xFF
     uid, tok = create(client, data, declare=True)  # declares the hash of the GOOD file
     patch(client, uid, tok, 0, bytes(corrupt))
-    assert client.post(f"/uploads/{uid}/complete", headers=tok).status_code == 422
+    assert client.post(f"/api/v1/uploads/{uid}/complete", headers=tok).status_code == 422
 
 
 # ------------------------------------------------------------------ the hash is built while receiving
@@ -145,7 +145,7 @@ def test_complete_does_not_re_read_a_sequentially_uploaded_file(client, spy):
     uid, tok = create(client, data, declare=True)
     for i in range(0, len(data), 250_000):  # four separate requests
         assert patch(client, uid, tok, i, data[i:i + 250_000]).status_code == 200
-    assert client.post(f"/uploads/{uid}/complete", headers=tok).status_code == 200
+    assert client.post(f"/api/v1/uploads/{uid}/complete", headers=tok).status_code == 200
     assert spy == [{"hashed": len(data), "size": len(data)}]  # nothing left to read from disk
 
 
@@ -156,8 +156,8 @@ def test_interleaved_uploads_keep_separate_running_hashes(client):
     for i in range(0, 400_000, 100_000):
         patch(client, ua, ta, i, a[i:i + 100_000])
         patch(client, ub, tb, i, b[i:i + 100_000])
-    assert client.post(f"/uploads/{ua}/complete", headers=ta).status_code == 200
-    assert client.post(f"/uploads/{ub}/complete", headers=tb).status_code == 200
+    assert client.post(f"/api/v1/uploads/{ua}/complete", headers=ta).status_code == 200
+    assert client.post(f"/api/v1/uploads/{ub}/complete", headers=tb).status_code == 200
 
 
 def test_running_hashes_are_released(client):
@@ -166,12 +166,12 @@ def test_running_hashes_are_released(client):
     patch(client, uid, tok, 0, data[:50_000])
     assert uid in client.app.state.hashers
     patch(client, uid, tok, 50_000, data[50_000:])
-    client.post(f"/uploads/{uid}/complete", headers=tok)
+    client.post(f"/api/v1/uploads/{uid}/complete", headers=tok)
     assert uid not in client.app.state.hashers
     other = fake_mp4(100_000)
     uid2, tok2 = create(client, other)
     patch(client, uid2, tok2, 0, other[:10_000])
-    client.delete(f"/uploads/{uid2}", headers=tok2)
+    client.delete(f"/api/v1/uploads/{uid2}", headers=tok2)
     assert uid2 not in client.app.state.hashers
 
 
@@ -185,7 +185,7 @@ def test_server_restart_mid_upload_still_verifies_correctly(settings, spy):
         assert patch(first, uid, tok, 0, data[:400_000]).status_code == 200
     with TestClient(create_app(settings)) as restarted:  # the running hash is gone
         assert patch(restarted, uid, tok, 400_000, data[400_000:]).status_code == 200
-        r = restarted.post(f"/uploads/{uid}/complete", headers=tok)
+        r = restarted.post(f"/api/v1/uploads/{uid}/complete", headers=tok)
         assert r.status_code == 200
         assert (settings.final_dir / r.json()["stored_as"]).read_bytes() == data
     assert spy[0]["hashed"] == 0  # caught up from the file, which is why it still verified
@@ -200,7 +200,7 @@ def test_a_restart_cannot_hide_corruption(settings):
         patch(first, uid, tok, 0, bytes(corrupt[:250_000]))
     with TestClient(create_app(settings)) as restarted:
         patch(restarted, uid, tok, 250_000, data[250_000:])
-        assert restarted.post(f"/uploads/{uid}/complete", headers=tok).status_code == 422
+        assert restarted.post(f"/api/v1/uploads/{uid}/complete", headers=tok).status_code == 422
 
 
 def test_a_failed_write_leaves_the_hash_behind_not_ahead(settings, monkeypatch, spy):
@@ -221,10 +221,10 @@ def test_a_failed_write_leaves_the_hash_behind_not_ahead(settings, monkeypatch, 
         uid, tok = create(c, data, declare=True)
         assert patch(c, uid, tok, 0, data[:300_000]).status_code == 200
         assert patch(c, uid, tok, 300_000, data[300_000:450_000]).status_code == 500
-        offset = c.get(f"/uploads/{uid}", headers=tok).json()["offset"]
+        offset = c.get(f"/api/v1/uploads/{uid}", headers=tok).json()["offset"]
         assert offset == 450_000  # the file is the authority on how much arrived
         assert patch(c, uid, tok, offset, data[offset:]).status_code == 200
-        r = c.post(f"/uploads/{uid}/complete", headers=tok)
+        r = c.post(f"/api/v1/uploads/{uid}/complete", headers=tok)
         assert r.status_code == 200
         assert (settings.final_dir / r.json()["stored_as"]).read_bytes() == data
     assert spy[0]["hashed"] == 300_000  # it fell behind at the failure, and the gap was read back
@@ -232,7 +232,7 @@ def test_a_failed_write_leaves_the_hash_behind_not_ahead(settings, monkeypatch, 
 
 def test_chunk_size_suggestion_is_16_mib(client):
     data = fake_mp4(50_000)
-    r = client.post("/uploads", headers=MASTER, json={"filename": "a.mp4", "size": len(data)})
+    r = client.post("/api/v1/uploads", headers=MASTER, json={"filename": "a.mp4", "size": len(data)})
     assert r.json()["chunk_size"] == 16 * 1024 * 1024
 
 
@@ -250,7 +250,7 @@ def test_main_server_can_start_an_upload_without_a_hash(settings):
         s = r.json()
         tok = {"X-Upload-Token": s["upload_token"]}
         assert patch(upload_server, s["upload_id"], tok, 0, data).status_code == 200
-        done = upload_server.post(f"/uploads/{s['upload_id']}/complete", headers=tok, json={"sha256": sha(data)})
+        done = upload_server.post(f"/api/v1/uploads/{s['upload_id']}/complete", headers=tok, json={"sha256": sha(data)})
         assert done.status_code == 200
         assert backend.post(f"/api/videos/uploads/{s['upload_id']}/confirm").json()["status"] == "complete"
 

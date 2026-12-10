@@ -1,8 +1,8 @@
 """Plain text messages and group listing, on both backends (WAHA over HTTP, Neonize stand-in).
 
-POST /whatsapp/send-text sends at once (not queued): `to` is a phone number (optional @c.us
+POST /api/v1/whatsapp/send-text sends at once (not queued): `to` is a phone number (optional @c.us
 suffix, normalized with the country code), a group id (…@g.us, dashed form allowed), or a LID
-(…@lid) — groups and LIDs pass through as the chatId unchanged. GET /whatsapp/groups lists the
+(…@lid) — groups and LIDs pass through as the chatId unchanged. GET /api/v1/whatsapp/groups lists the
 groups this account is in.
 """
 import mongomock
@@ -145,7 +145,7 @@ def api(tmp_path):
 
 
 def test_endpoint_sends_text_to_a_phone(api):
-    r = api.post("/whatsapp/send-text", headers=MASTER, json={"to": "0501234567@c.us", "text": "The price is on request"})
+    r = api.post("/api/v1/whatsapp/send-text", headers=MASTER, json={"to": "0501234567@c.us", "text": "The price is on request"})
     assert r.status_code == 200, r.text
     assert r.json() == {"message_id": "true_966501234567@c.us_TXT", "to": "…4567"}
     assert api.fake.texts[0]["chatId"] == "966501234567@c.us"       # national number normalized, @c.us stripped
@@ -153,7 +153,7 @@ def test_endpoint_sends_text_to_a_phone(api):
 
 def test_endpoint_sends_text_to_a_group_and_a_lid(api):
     for to in ("120363098765432-1234567890@g.us", "123456789012345@lid"):
-        r = api.post("/whatsapp/send-text", headers=MASTER, json={"to": to, "text": "hi"})
+        r = api.post("/api/v1/whatsapp/send-text", headers=MASTER, json={"to": to, "text": "hi"})
         assert r.status_code == 200, r.text
         assert r.json()["to"] == to
     assert [t["chatId"] for t in api.fake.texts] == ["120363098765432-1234567890@g.us", "123456789012345@lid"]
@@ -162,24 +162,24 @@ def test_endpoint_sends_text_to_a_group_and_a_lid(api):
 def test_endpoint_rejects_bad_number_and_empty_text(api):
     for body in ({"to": "not-a-number", "text": "hi"}, {"to": "966501234567", "text": ""},
                  {"to": "966501234567", "text": "   "}, {"to": "", "text": "hi"}):
-        r = api.post("/whatsapp/send-text", headers=MASTER, json=body)
+        r = api.post("/api/v1/whatsapp/send-text", headers=MASTER, json=body)
         assert r.status_code == 400, (body, r.text)
     assert not api.fake.texts
 
 
 def test_endpoint_rejects_text_over_20000_chars(api):
-    r = api.post("/whatsapp/send-text", headers=MASTER, json={"to": "966501234567", "text": "x" * 20001})
+    r = api.post("/api/v1/whatsapp/send-text", headers=MASTER, json={"to": "966501234567", "text": "x" * 20001})
     assert r.status_code == 422
     assert not api.fake.texts
 
 
 def test_endpoint_lists_groups(api):
-    r = api.get("/whatsapp/groups", headers=MASTER)
+    r = api.get("/api/v1/whatsapp/groups", headers=MASTER)
     assert r.status_code == 200, r.text
     assert r.json() == {"groups": [{"id": "120363012345678@g.us", "name": "Villa buyers"},
                                    {"id": "120363098765432-1234567890@g.us", "name": "Office 41"}]}
 
 
 def test_endpoints_need_a_key(api):
-    assert api.post("/whatsapp/send-text", json={"to": "966501234567", "text": "hi"}).status_code == 401
-    assert api.get("/whatsapp/groups").status_code == 401
+    assert api.post("/api/v1/whatsapp/send-text", json={"to": "966501234567", "text": "hi"}).status_code == 401
+    assert api.get("/api/v1/whatsapp/groups").status_code == 401

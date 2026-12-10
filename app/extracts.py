@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from .config import Settings
+from .config import API_PREFIX, Settings
 
 _THUMB_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 _FORMATS = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
@@ -82,7 +82,7 @@ def public(record: dict) -> dict:
             "timestamp": record["timestamp"], "format": record["format"], "width": record.get("width"),
             "height": record.get("height"), "size_bytes": record.get("size_bytes"),
             "primary": bool(record.get("primary")), "created_at": record.get("created"),
-            "url": f"/extracts/{record['id']}"}
+            "url": f"{API_PREFIX}/extracts/{record['id']}"}
 
 
 def list_all(settings: Settings, upload_id: Optional[str] = None) -> List[dict]:

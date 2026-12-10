@@ -10,6 +10,10 @@ GiB = 1024 * MiB
 
 DEFAULT_EXTENSIONS = frozenset({".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi"})
 
+# Every JSON/file endpoint lives under this prefix (v40). The pages are at
+# /dashboard, /upload, /whatsapp; /health stays at the root too.
+API_PREFIX = "/api/v1"
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -21,7 +25,7 @@ class Settings:
     # unless allow_no_auth is set (see load_settings).
     host: str = "127.0.0.1"
     allow_no_auth: bool = False
-    # Signs download links (POST /videos/{id}/link and the WAHA links). When
+    # Signs download links (POST /api/v1/videos/{id}/link and the WAHA links). When
     # unset, the master key signs them — set a separate secret so a leaked
     # link never exposes the key that can upload, delete or send.
     link_secret: str | None = None
@@ -34,8 +38,15 @@ class Settings:
     # prefix to the data directory; authorization still happens in Python
     # first, and Range requests are the proxy's job.
     accel_redirect_prefix: str | None = None
-    # Switch off /docs, /redoc and /openapi.json (default: on).
+    # Switch off /api/v1/docs, /api/v1/redoc and /api/v1/openapi.json (default: on).
     disable_docs: bool = True
+    # Answer the pre-v40 root API paths (/uploads, /videos, /whatsapp/send,
+    # ...) and /v1/front-end/* pages with a 308 redirect to the new
+    # /api/v1/... and /dashboard-style paths, so existing clients (the 41
+    # Real Estate app, signed links already handed out) keep working.
+    # Default: on. Turn off once every client uses the new paths; the
+    # redirects are removed one release after the real-estate app moves.
+    legacy_redirects: bool = True
     max_upload_bytes: int = 20 * GiB
     # Disk space that must stay free after reserving room for all active uploads.
     min_free_bytes: int = 2 * GiB
@@ -52,7 +63,7 @@ class Settings:
     # Browser origins allowed to call this server directly (only needed when a
     # web page on another origin uploads straight to it).
     cors_origins: tuple[str, ...] = ()
-    # MongoDB catalogue of every upload (powers GET /uploads and the dashboard). None = disabled;
+    # MongoDB catalogue of every upload (powers GET /api/v1/uploads and the dashboard). None = disabled;
     # uploading and downloading never depend on it.
     mongo_uri: str | None = None
     mongo_db: str = "video_upload"
@@ -65,6 +76,12 @@ class Settings:
     # calls it as a separate program so the feature keeps working on Python 3.9,
     # where current yt-dlp releases no longer install.
     ytdlp_path: str = "yt-dlp"
+    # Optional cookies file for yt-dlp (Netscape format, e.g. exported from
+    # the browser). TikTok profiles that need a login — private accounts, or
+    # a profile yt-dlp cannot read anonymously — only work with this set.
+    # The file is passed to yt-dlp with --cookies; it is never read by the
+    # server itself. Unset = anonymous (most public profiles work).
+    ytdlp_cookies: str | None = None
     thumbnail_width: int = 1080
     thumbnail_height: int = 1920
     # WhatsApp sending through WAHA (set WAHA_URL) or Neonize (Python 3.10+ and `pip install neonize`).
@@ -138,6 +155,10 @@ class Settings:
         return self.data_dir / "whatsapp" / "queue.db"
 
     @property
+    def tiktok_batches_path(self) -> Path:
+        return self.data_dir / "tiktok" / "batches.db"
+
+    @property
     def whatsapp_session_path(self) -> Path:
         return self.whatsapp_session or (self.data_dir / "whatsapp" / "session.db")
 
@@ -204,6 +225,7 @@ def load_settings() -> Settings:
         readonly_key=_env("READONLY_KEY"),
         accel_redirect_prefix=(_env("ACCEL_REDIRECT_PREFIX") or "").rstrip("/") or None,
         disable_docs=_flag("DISABLE_DOCS", True),
+        legacy_redirects=_flag("LEGACY_REDIRECTS", True),
         max_upload_bytes=int(float(_env("MAX_UPLOAD_GB", "20")) * GiB),
         min_free_bytes=int(float(_env("MIN_FREE_GB", "2")) * GiB),
         stale_after_seconds=int(float(_env("STALE_HOURS", "24")) * 3600),
@@ -218,6 +240,7 @@ def load_settings() -> Settings:
         ffmpeg_path=_env("FFMPEG", "ffmpeg"),
         ffprobe_path=_env("FFPROBE", "ffprobe"),
         ytdlp_path=_env("YTDLP", "yt-dlp"),
+        ytdlp_cookies=_env("YTDLP_COOKIES"),
         thumbnail_width=int(_env("THUMBNAIL_WIDTH", "1080")),
         thumbnail_height=int(_env("THUMBNAIL_HEIGHT", "1920")),
         whatsapp_enabled=_flag("WHATSAPP"),

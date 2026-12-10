@@ -91,7 +91,7 @@ def _wait_sent(client, fake, timeout=15):
     while time.time() < deadline:
         if fake.sent:
             return
-        q = client.get("/whatsapp/queue", headers=KEY).json()
+        q = client.get("/api/v1/whatsapp/queue", headers=KEY).json()
         if q["counts"].get("sent"):
             return
         time.sleep(0.2)
@@ -100,9 +100,9 @@ def _wait_sent(client, fake, timeout=15):
 
 def test_video_caption_renders_per_recipient(wa_client):
     client, fake, uid = wa_client
-    client.post("/whatsapp/contacts", headers=KEY,
+    client.post("/api/v1/whatsapp/contacts", headers=KEY,
                 json={"phone": "966501234567", "name": "Sultan"})
-    r = client.post("/whatsapp/send", headers=KEY, json={
+    r = client.post("/api/v1/whatsapp/send", headers=KEY, json={
         "to": ["966501234567"], "video_ids": [uid],
         "caption": "Hi {name}, see {filename} — price {price}."})
     assert r.status_code == 202, r.text
@@ -115,7 +115,7 @@ def test_video_caption_renders_per_recipient(wa_client):
 
 def test_video_caption_without_contact_name_renders_empty(wa_client):
     client, fake, uid = wa_client
-    r = client.post("/whatsapp/send", headers=KEY, json={
+    r = client.post("/api/v1/whatsapp/send", headers=KEY, json={
         "to": ["966559876543"], "video_ids": [uid], "caption": "Hi {name}, {filename}"})
     assert r.status_code == 202, r.text
     _wait_sent(client, fake)
@@ -124,9 +124,9 @@ def test_video_caption_without_contact_name_renders_empty(wa_client):
 
 def test_caption_cap_is_1024(wa_client):
     client, _, uid = wa_client
-    r = client.post("/whatsapp/send", headers=KEY, json={
+    r = client.post("/api/v1/whatsapp/send", headers=KEY, json={
         "to": ["966501234567"], "video_ids": [uid], "caption": "x" * 1024})
     assert r.status_code == 202, r.text
-    r = client.post("/whatsapp/send", headers=KEY, json={
+    r = client.post("/api/v1/whatsapp/send", headers=KEY, json={
         "to": ["966501234567"], "video_ids": [uid], "caption": "x" * 1025})
     assert r.status_code == 422

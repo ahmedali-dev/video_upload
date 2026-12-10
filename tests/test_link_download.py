@@ -83,7 +83,7 @@ def wait_for_job(client, job_id, timeout=30.0):
     deadline = time.monotonic() + timeout
     job = {}
     while time.monotonic() < deadline:
-        job = client.get(f"/videos/from-link/{job_id}", headers=MASTER).json()
+        job = client.get(f"/api/v1/videos/from-link/{job_id}", headers=MASTER).json()
         if job["status"] in ("ready", "failed"):
             return job
         time.sleep(0.2)
@@ -91,7 +91,7 @@ def wait_for_job(client, job_id, timeout=30.0):
 
 
 def post_link(client, url="https://www.tiktok.com/@someone/video/1234567890123456789"):
-    r = client.post("/videos/from-link", headers=MASTER, json={"url": url})
+    r = client.post("/api/v1/videos/from-link", headers=MASTER, json={"url": url})
     assert r.status_code == 202, r.text
     return r.json()
 
@@ -112,7 +112,7 @@ def post_link(client, url="https://www.tiktok.com/@someone/video/123456789012345
 def test_rejects_bad_urls(bad, tmp_path, fake_ytdlp):
     script, _, _ = fake_ytdlp
     with make_client(tmp_path, script) as client:
-        r = client.post("/videos/from-link", headers=MASTER, json={"url": bad})
+        r = client.post("/api/v1/videos/from-link", headers=MASTER, json={"url": bad})
         assert r.status_code == 422, (bad, r.text)
 
 
@@ -127,21 +127,21 @@ def test_accepts_public_video_links(good, tmp_path, fake_ytdlp):
     script, _, _ = fake_ytdlp
     assert link_download.validate_url(good) == good
     with make_client(tmp_path, script) as client:
-        assert client.post("/videos/from-link", headers=MASTER, json={"url": good}).status_code == 202
+        assert client.post("/api/v1/videos/from-link", headers=MASTER, json={"url": good}).status_code == 202
 
 
 def test_post_needs_the_master_key(tmp_path, fake_ytdlp):
     script, _, _ = fake_ytdlp
     with make_client(tmp_path, script) as client:
-        assert client.post("/videos/from-link", json={"url": "https://www.tiktok.com/@x/video/1"}).status_code == 401
-        assert client.post("/videos/from-link", headers={"X-API-Key": "wrong"},
+        assert client.post("/api/v1/videos/from-link", json={"url": "https://www.tiktok.com/@x/video/1"}).status_code == 401
+        assert client.post("/api/v1/videos/from-link", headers={"X-API-Key": "wrong"},
                            json={"url": "https://www.tiktok.com/@x/video/1"}).status_code == 401
-        assert client.get("/videos/from-link").status_code == 401
+        assert client.get("/api/v1/videos/from-link").status_code == 401
 
 
 def test_missing_ytdlp_returns_503(tmp_path):
     with make_client(tmp_path, "/nonexistent/yt-dlp") as client:
-        r = client.post("/videos/from-link", headers=MASTER,
+        r = client.post("/api/v1/videos/from-link", headers=MASTER,
                         json={"url": "https://www.tiktok.com/@x/video/1"})
         assert r.status_code == 503
         assert "yt-dlp" in r.text and "brew install" in r.text
@@ -150,7 +150,7 @@ def test_missing_ytdlp_returns_503(tmp_path):
 def test_unknown_job_is_404(tmp_path, fake_ytdlp):
     script, _, _ = fake_ytdlp
     with make_client(tmp_path, script) as client:
-        assert client.get("/videos/from-link/" + "0" * 32, headers=MASTER).status_code == 404
+        assert client.get("/api/v1/videos/from-link/" + "0" * 32, headers=MASTER).status_code == 404
 
 
 # --------------------------------------------------------------------------- happy path
@@ -180,14 +180,14 @@ def test_happy_path_downloads_registers_and_thumbnails(tmp_path, fake_ytdlp):
         deadline = time.monotonic() + 20
         doc = None
         while time.monotonic() < deadline:
-            docs = client.get("/uploads", headers=MASTER, params={"status": "complete"}).json()["items"]
+            docs = client.get("/api/v1/uploads", headers=MASTER, params={"status": "complete"}).json()["items"]
             doc = next((d for d in docs if d["upload_id"] == upload_id), None)
             if doc and doc.get("thumbnail_status") == "ready":
                 break
             time.sleep(0.5)
         assert doc is not None, "downloaded video never appeared in the catalogue"
         assert doc["thumbnail_status"] == "ready", doc
-        assert client.get(f"/videos/{upload_id}/thumbnail", headers=MASTER).status_code == 200
+        assert client.get(f"/api/v1/videos/{upload_id}/thumbnail", headers=MASTER).status_code == 200
 
         # The fake yt-dlp was asked for info first, then the download.
         argv = log.read_text()
@@ -198,11 +198,11 @@ def test_list_reports_jobs_and_availability(tmp_path, fake_ytdlp):
     script, _, _ = fake_ytdlp
     with make_client(tmp_path, script) as client:
         job = post_link(client)
-        body = client.get("/videos/from-link", headers=MASTER).json()
+        body = client.get("/api/v1/videos/from-link", headers=MASTER).json()
         assert body["ytdlp_available"] is True
         assert [j["id"] for j in body["jobs"]] == [job["id"]]
         wait_for_job(client, job["id"])
-        assert client.get("/videos/from-link", headers=MASTER).json()["jobs"][0]["status"] == "ready"
+        assert client.get("/api/v1/videos/from-link", headers=MASTER).json()["jobs"][0]["status"] == "ready"
 
 
 def test_two_downloads_both_finish_with_different_videos(tmp_path, fake_ytdlp):

@@ -173,7 +173,7 @@ def test_log_buffer_filters_by_logger_substring():
     assert [e["message"] for _, e in got] == ["wa two"] and total == 1   # combines with level
 
 
-# --------------------------------------------------------------------------- GET /logs
+# --------------------------------------------------------------------------- GET /api/v1/logs
 
 
 @pytest.fixture
@@ -189,13 +189,13 @@ def info_logging():
 
 def test_logs_endpoint_filters_and_auth(tmp_path, info_logging):
     with make_app(tmp_path, whatsapp=True, readonly_key="readonly-key") as client:
-        assert client.get("/logs").status_code == 401
-        assert client.get("/logs", headers={"X-API-Key": "wrong"}).status_code == 401
-        assert client.get("/logs", headers=MASTER).status_code == 200      # master is read-only too
+        assert client.get("/api/v1/logs").status_code == 401
+        assert client.get("/api/v1/logs", headers={"X-API-Key": "wrong"}).status_code == 401
+        assert client.get("/api/v1/logs", headers=MASTER).status_code == 200      # master is read-only too
         LOGGER.info("hello logs")
         LOGGER.warning("a warning")
         LOGGER.error("an error")
-        got = client.get("/logs", headers=READONLY)
+        got = client.get("/api/v1/logs", headers=READONLY)
         assert got.status_code == 200
         body = got.json()
         assert body["total"] >= 3
@@ -203,35 +203,35 @@ def test_logs_endpoint_filters_and_auth(tmp_path, info_logging):
         assert "hello logs" in lines and "a warning" in lines and "an error" in lines
         assert body["logs"][-1]["message"] == "an error"              # chronological, oldest first
         assert set(body["logs"][-1]) == {"ts", "level", "logger", "message"}
-        limited = client.get("/logs?limit=1", headers=READONLY).json()
+        limited = client.get("/api/v1/logs?limit=1", headers=READONLY).json()
         assert len(limited["logs"]) == 1 and limited["total"] >= 3
-        warnings = client.get("/logs?level=WARNING", headers=READONLY).json()
+        warnings = client.get("/api/v1/logs?level=WARNING", headers=READONLY).json()
         assert all(e["level"] in ("WARNING", "ERROR", "CRITICAL") for e in warnings["logs"])
         assert "hello logs" not in [e["message"] for e in warnings["logs"]]
-        assert client.get("/logs?level=bogus", headers=READONLY).status_code == 400
-        assert client.get("/logs?limit=0", headers=READONLY).status_code == 422
-        assert client.get("/logs?limit=501", headers=READONLY).status_code == 422
+        assert client.get("/api/v1/logs?level=bogus", headers=READONLY).status_code == 400
+        assert client.get("/api/v1/logs?limit=0", headers=READONLY).status_code == 422
+        assert client.get("/api/v1/logs?limit=501", headers=READONLY).status_code == 422
 
         wa_log = logging.getLogger("video_upload.whatsapp")
         media_log = logging.getLogger("video_upload.media")
         wa_log.info("wa hello")
         media_log.info("media hello")
         wa_log.warning("wa warning")
-        wa = client.get("/logs?logger=whatsapp", headers=READONLY).json()
+        wa = client.get("/api/v1/logs?logger=whatsapp", headers=READONLY).json()
         msgs = [e["message"] for e in wa["logs"]]
         assert "wa hello" in msgs and "wa warning" in msgs
         assert "media hello" not in msgs and "hello logs" not in msgs
         assert all(e["logger"] == "video_upload.whatsapp" for e in wa["logs"])
-        both = client.get("/logs?logger=whatsapp,media", headers=READONLY).json()
+        both = client.get("/api/v1/logs?logger=whatsapp,media", headers=READONLY).json()
         both_msgs = [e["message"] for e in both["logs"]]
         assert "media hello" in both_msgs and "wa hello" in both_msgs
         assert "hello logs" not in both_msgs   # "video_upload" matches neither substring
-        none = client.get("/logs?logger=nope", headers=READONLY).json()
+        none = client.get("/api/v1/logs?logger=nope", headers=READONLY).json()
         assert none["logs"] == [] and none["total"] == 0
-        wa_warn = client.get("/logs?logger=whatsapp&level=WARNING", headers=READONLY).json()
+        wa_warn = client.get("/api/v1/logs?logger=whatsapp&level=WARNING", headers=READONLY).json()
         warn_msgs = [e["message"] for e in wa_warn["logs"]]
         assert "wa warning" in warn_msgs and "wa hello" not in warn_msgs
-        limited = client.get("/logs?logger=whatsapp&limit=1", headers=READONLY).json()
+        limited = client.get("/api/v1/logs?logger=whatsapp&limit=1", headers=READONLY).json()
         assert len(limited["logs"]) == 1 and limited["total"] >= 2
 
 
@@ -246,7 +246,7 @@ def test_logs_capture_info_without_test_fixture_level(tmp_path):
         with make_app(tmp_path, whatsapp=True, readonly_key="readonly-key") as client:
             assert LOGGER.level == logging.INFO
             logging.getLogger("video_upload.whatsapp").info("info without fixture")
-            got = client.get("/logs?logger=whatsapp", headers=READONLY).json()
+            got = client.get("/api/v1/logs?logger=whatsapp", headers=READONLY).json()
             assert "info without fixture" in [e["message"] for e in got["logs"]]
     finally:
         LOGGER.setLevel(prev)
@@ -257,9 +257,9 @@ def test_logs_capture_info_without_test_fixture_level(tmp_path):
 
 def test_stream_requires_auth(tmp_path):
     with make_client(tmp_path)[0] as client:
-        assert client.get("/whatsapp/queue/stream").status_code == 401
-        assert client.get("/whatsapp/queue/stream", headers={"X-API-Key": "wrong"}).status_code == 401
-        with client.stream("GET", "/whatsapp/queue/stream", headers=MASTER) as resp:
+        assert client.get("/api/v1/whatsapp/queue/stream").status_code == 401
+        assert client.get("/api/v1/whatsapp/queue/stream", headers={"X-API-Key": "wrong"}).status_code == 401
+        with client.stream("GET", "/api/v1/whatsapp/queue/stream", headers=MASTER) as resp:
             assert resp.status_code == 200
             assert next(resp.iter_lines()).startswith("event: queue")
 

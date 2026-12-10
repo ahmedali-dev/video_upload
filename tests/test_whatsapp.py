@@ -337,10 +337,10 @@ def api(tmp_path):
 
 def upload(client, data=None, name="villa.mp4"):
     data = data or (b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + os.urandom(100_000))
-    info = client.post("/uploads", headers=MASTER, json={"filename": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()
+    info = client.post("/api/v1/uploads", headers=MASTER, json={"filename": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()
     tok = {"X-Upload-Token": info["upload_token"]}
-    client.patch(f"/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data)
-    assert client.post(f"/uploads/{info['upload_id']}/complete", headers=tok).status_code == 200
+    client.patch(f"/api/v1/uploads/{info['upload_id']}", headers={**tok, "Upload-Offset": "0"}, content=data)
+    assert client.post(f"/api/v1/uploads/{info['upload_id']}/complete", headers=tok).status_code == 200
     return info["upload_id"]
 
 
@@ -348,13 +348,13 @@ def test_app_logs_in_to_whatsapp_before_it_serves(api):
     assert api.svc.state == "connected" and any("connected" in str(l) for l in api.lines)
     h = api.get("/health", headers=MASTER).json()
     assert h["whatsapp"] == "connected"
-    s = api.get("/whatsapp/status", headers=MASTER).json()
+    s = api.get("/api/v1/whatsapp/status", headers=MASTER).json()
     assert s["connected"] is True and s["account"] == "…0000" and s["max_bytes"] == 2000 * MiB and s["video_max_bytes"] == 180 * MiB
 
 
 def test_send_route_success_masks_the_number_and_is_recorded(api):
     uid = upload(api)
-    r = api.post(f"/videos/{uid}/whatsapp", headers=MASTER, json={"to": "050 123 4567", "caption": "Villa tour"})
+    r = api.post(f"/api/v1/videos/{uid}/whatsapp", headers=MASTER, json={"to": "050 123 4567", "caption": "Villa tour"})
     assert r.status_code == 200
     body = r.json()
     timings = body.pop("timings")
@@ -368,19 +368,19 @@ def test_send_route_success_masks_the_number_and_is_recorded(api):
 
 
 def test_contacts_api_save_list_and_delete(api):
-    r = api.post("/whatsapp/contacts", headers=MASTER, json={"phone": "+966501234567", "name": "Amina"})
+    r = api.post("/api/v1/whatsapp/contacts", headers=MASTER, json={"phone": "+966501234567", "name": "Amina"})
     assert r.status_code == 200 and r.json() == {"phone": "966501234567", "name": "Amina"}
-    r = api.post("/whatsapp/contacts", headers=MASTER, json={"phone": "966501234567", "name": "Amina Alotaibi"})
+    r = api.post("/api/v1/whatsapp/contacts", headers=MASTER, json={"phone": "966501234567", "name": "Amina Alotaibi"})
     assert r.status_code == 200 and r.json()["name"] == "Amina Alotaibi"   # rename keeps the same row
-    api.post("/whatsapp/contacts", headers=MASTER, json={"phone": "+966511111111", "name": None})
-    got = api.get("/whatsapp/contacts", headers=MASTER).json()["contacts"]
+    api.post("/api/v1/whatsapp/contacts", headers=MASTER, json={"phone": "+966511111111", "name": None})
+    got = api.get("/api/v1/whatsapp/contacts", headers=MASTER).json()["contacts"]
     assert got == [{"phone": "966511111111", "name": None}, {"phone": "966501234567", "name": "Amina Alotaibi"}]   # ordered by name, nameless first
-    r = api.delete("/whatsapp/contacts/966501234567", headers=MASTER)
+    r = api.delete("/api/v1/whatsapp/contacts/966501234567", headers=MASTER)
     assert r.status_code == 200 and r.json() == {"deleted": True, "phone": "966501234567"}
-    r = api.delete("/whatsapp/contacts/966501234567", headers=MASTER)
+    r = api.delete("/api/v1/whatsapp/contacts/966501234567", headers=MASTER)
     assert r.status_code == 200 and r.json() == {"deleted": False, "phone": "966501234567"}
-    assert api.get("/whatsapp/contacts", headers=MASTER).json()["contacts"] == [{"phone": "966511111111", "name": None}]
-    assert api.delete("/whatsapp/contacts/not-a-number", headers=MASTER).status_code == 400
+    assert api.get("/api/v1/whatsapp/contacts", headers=MASTER).json()["contacts"] == [{"phone": "966511111111", "name": None}]
+    assert api.delete("/api/v1/whatsapp/contacts/not-a-number", headers=MASTER).status_code == 400
 
 
 @pytest.mark.parametrize("body, status", [
@@ -389,18 +389,18 @@ def test_contacts_api_save_list_and_delete(api):
 ])
 def test_send_route_validates_input(api, body, status):
     uid = upload(api)
-    assert api.post(f"/videos/{uid}/whatsapp", headers=MASTER, json=body).status_code == status
+    assert api.post(f"/api/v1/videos/{uid}/whatsapp", headers=MASTER, json=body).status_code == status
     assert not FakeBackend.instances[0].sent
 
 
 def test_send_route_security_and_unknown_video(api):
     uid = upload(api)
     body = {"to": "+966501234567"}
-    assert api.post(f"/videos/{uid}/whatsapp", json=body).status_code == 401
-    assert api.post(f"/videos/{uid}/whatsapp", headers={"X-API-Key": "wrong"}, json=body).status_code == 401
-    assert api.get("/whatsapp/status").status_code == 401
+    assert api.post(f"/api/v1/videos/{uid}/whatsapp", json=body).status_code == 401
+    assert api.post(f"/api/v1/videos/{uid}/whatsapp", headers={"X-API-Key": "wrong"}, json=body).status_code == 401
+    assert api.get("/api/v1/whatsapp/status").status_code == 401
     for bad in ("0" * 32, "..%2Fx", "nope"):
-        assert api.post(f"/videos/{bad}/whatsapp", headers=MASTER, json=body).status_code == 404
+        assert api.post(f"/api/v1/videos/{bad}/whatsapp", headers=MASTER, json=body).status_code == 404
     assert not FakeBackend.instances[0].sent
 
 
@@ -409,25 +409,25 @@ def test_send_route_reports_each_failure_with_its_status(api):
     body = {"to": "+966501234567"}
     b = FakeBackend.instances[0]
     b.on_whatsapp = False
-    r = api.post(f"/videos/{uid}/whatsapp", headers=MASTER, json=body)
+    r = api.post(f"/api/v1/videos/{uid}/whatsapp", headers=MASTER, json=body)
     assert r.status_code == 422 and "not on WhatsApp" in r.json()["detail"]
     b.on_whatsapp, b.fail_send = True, True
-    r = api.post(f"/videos/{uid}/whatsapp", headers=MASTER, json=body)
+    r = api.post(f"/api/v1/videos/{uid}/whatsapp", headers=MASTER, json=body)
     assert r.status_code == 502 and "check WhatsApp" in r.json()["detail"]
     assert api.cat.get(uid).get("last_whatsapp") is None                 # nothing recorded for a failed send
     b.fail_send = False
     api.svc.settings = Settings(**{**api.svc.settings.__dict__, "whatsapp_max_bytes": 10})
-    assert api.post(f"/videos/{uid}/whatsapp", headers=MASTER, json=body).status_code == 413
-    assert api.get(f"/videos/{uid}/download", headers=MASTER).status_code == 200   # download stays available
+    assert api.post(f"/api/v1/videos/{uid}/whatsapp", headers=MASTER, json=body).status_code == 413
+    assert api.get(f"/api/v1/videos/{uid}/download", headers=MASTER).status_code == 200   # download stays available
 
 
 def test_whatsapp_disabled_gives_a_clear_503(tmp_path):
     with TestClient(create_app(Settings(data_dir=tmp_path, api_key="secret", min_free_bytes=0))) as c:
         uid = upload(c)
-        r = c.post(f"/videos/{uid}/whatsapp", headers=MASTER, json={"to": "+966501234567"})
+        r = c.post(f"/api/v1/videos/{uid}/whatsapp", headers=MASTER, json={"to": "+966501234567"})
         assert r.status_code == 503 and "VIDEO_UPLOAD_WHATSAPP" in r.json()["detail"]
         assert c.get("/health", headers=MASTER).json()["whatsapp"] == "disabled"
-        assert c.get("/whatsapp/status", headers=MASTER).json() == {"enabled": False, "state": "disabled", "connected": False}
+        assert c.get("/api/v1/whatsapp/status", headers=MASTER).json() == {"enabled": False, "state": "disabled", "connected": False}
 
 
 # --------------------------------------------------------------------------- start-up order and failure policy
@@ -456,9 +456,9 @@ def test_failed_login_still_starts_the_app_by_default(tmp_path):
             time.sleep(0.1)
         assert c.get("/health", headers=MASTER).json()["whatsapp"] == "error"
         uid = upload(c)
-        r = c.post(f"/videos/{uid}/whatsapp", headers=MASTER, json={"to": "+966501234567"})
+        r = c.post(f"/api/v1/videos/{uid}/whatsapp", headers=MASTER, json={"to": "+966501234567"})
         assert r.status_code == 503 and "not connected" in r.json()["detail"]
-        assert c.get(f"/videos/{uid}/download", headers=MASTER).status_code == 200
+        assert c.get(f"/api/v1/videos/{uid}/download", headers=MASTER).status_code == 200
 
 
 def test_required_whatsapp_stops_the_app_when_login_fails(tmp_path):
